@@ -88,6 +88,11 @@ class Handler(BaseHTTPRequestHandler):
         query = get("query")
         locale = get("locale")
         location = get("location")
+
+        # Make location optional. If empty, do not pass it to the Qualcomm API.
+        if location is not None and str(location).strip() == "":
+            location = None
+
         sort_by = get("sort_by")
         start_date = get("start_date")
         end_date = get("end_date")

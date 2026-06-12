@@ -254,7 +254,7 @@
           </div>
           <div>
             <label for="location">Location</label>
-            <input id="location" type="text" value="India" />
+            <input id="location" type="text" placeholder="All Locations" />
           </div>
 
           <div>
@@ -298,7 +298,11 @@
           <button id="clearBtn" type="button">Clear</button>
         </div>
 
-        <div id="status" class="status">Ready.</div>
+          <div id="status" class="status">Ready.</div>
+
+          <div style="padding: 0 16px 12px; color: var(--muted); font-size: 13px;">
+            Total Locations Found: <span id="locationBadge" style="color: rgba(255,255,255,0.9); font-weight: 800;">0</span>
+          </div>
 
         <div style="overflow:auto;">
           <table>
@@ -339,6 +343,14 @@
       const statusEl = $("status");
       const fetchBtn = $("fetchBtn");
       const clearBtn = $("clearBtn");
+
+      // Badge: Total Locations Found
+      const locationBadgeEl = $("locationBadge");
+
+      function setLocationBadge(totalLocations) {
+        if (!locationBadgeEl) return;
+        locationBadgeEl.textContent = String(totalLocations ?? 0);
+      }
 
       function $(id) {
         return document.getElementById(id);
@@ -434,7 +446,8 @@
 
       async function fetchJobs() {
         const query = q.value.trim();
-        const location = locationEl.value.trim();
+        const rawLocation = locationEl.value;
+        const location = rawLocation ? rawLocation.trim() : "";
         const maxResults = maxResultsEl.value ? Number(maxResultsEl.value) : undefined;
         const locale = localeEl.value.trim() || undefined;
         const start_date = startDateEl.value || undefined;
@@ -450,9 +463,10 @@
         setStatus("Fetching…");
 
         try {
+          // If location is blank, do not send it to the backend.
           const qs = buildQueryString({
             query,
-            location,
+            location: location || undefined,
             max_results: maxResults,
             locale,
             start_date,
@@ -491,6 +505,15 @@
           }
 
           renderRows(data.results);
+          // Badge: total unique locations found in the returned jobs.
+          const uniqueLocations = new Set();
+          for (const job of (data.results || [])) {
+            const locs = (job.standardized_locations && job.standardized_locations.length)
+              ? job.standardized_locations
+              : (job.locations || []);
+            for (const l of (locs || [])) uniqueLocations.add(l);
+          }
+          setLocationBadge(uniqueLocations.size);
           setStatus(`Done. Total results: ${data.total_results ?? "—"}`);
         } catch (e) {
           renderRows([]);
@@ -511,6 +534,7 @@
           endDateEl.value = "";
           setStatus("Cleared.");
           renderRows([]);
+          setLocationBadge(0);
         });
 
         renderRows([]);

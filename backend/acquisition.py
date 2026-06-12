@@ -83,8 +83,12 @@ def _build_search_params(
         "start": int(start),
     }
 
-    if location:
-        params["location"] = location
+    # If location is blank/None, don't send the filter (return global jobs).
+    if location is not None:
+        location_str = str(location).strip()
+        if location_str:
+            params["location"] = location_str
+
     if sort_by:
         params["sort_by"] = sort_by
     if locale:
