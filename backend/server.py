@@ -89,9 +89,14 @@ class Handler(BaseHTTPRequestHandler):
         locale = get("locale")
         location = get("location")
 
-        # Make location optional. If empty, do not pass it to the Qualcomm API.
-        if location is not None and str(location).strip() == "":
-            location = None
+        # Make location optional.
+        # - empty/whitespace => global jobs (no Qualcomm location filter)
+        # - location=all => global jobs (no Qualcomm location filter)
+        if location is not None:
+            location_str = str(location).strip()
+            if location_str == "" or location_str.lower() == "all":
+                location = None
+
 
         sort_by = get("sort_by")
         start_date = get("start_date")

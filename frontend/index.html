@@ -300,9 +300,11 @@
 
           <div id="status" class="status">Ready.</div>
 
-          <div style="padding: 0 16px 12px; color: var(--muted); font-size: 13px;">
-            Total Locations Found: <span id="locationBadge" style="color: rgba(255,255,255,0.9); font-weight: 800;">0</span>
+          <div style="padding: 0 16px 12px; color: var(--muted); font-size: 13px; display:flex; gap:12px; flex-wrap:wrap;">
+            Total Jobs: <span id="jobsBadge" style="color: rgba(255,255,255,0.9); font-weight: 800;">0</span>
+            Total Locations: <span id="locationBadge" style="color: rgba(255,255,255,0.9); font-weight: 800;">0</span>
           </div>
+
 
         <div style="overflow:auto;">
           <table>
@@ -344,13 +346,17 @@
       const fetchBtn = $("fetchBtn");
       const clearBtn = $("clearBtn");
 
-      // Badge: Total Locations Found
+      // Badges
+      const jobsBadgeEl = $("jobsBadge");
       const locationBadgeEl = $("locationBadge");
 
-      function setLocationBadge(totalLocations) {
-        if (!locationBadgeEl) return;
-        locationBadgeEl.textContent = String(totalLocations ?? 0);
+      function setBadges(totalJobs, totalLocations) {
+        if (jobsBadgeEl) jobsBadgeEl.textContent = String(totalJobs ?? 0);
+        if (locationBadgeEl) locationBadgeEl.textContent = String(totalLocations ?? 0);
       }
+
+
+
 
 
       function $(id) {
@@ -506,16 +512,11 @@
           }
 
           renderRows(data.results);
-          // Badge: total unique locations found in the returned jobs.
-          const uniqueLocations = new Set();
-          for (const job of (data.results || [])) {
-            const locs = (job.standardized_locations && job.standardized_locations.length)
-              ? job.standardized_locations
-              : (job.locations || []);
-            for (const l of (locs || [])) uniqueLocations.add(l);
-          }
-          setLocationBadge(uniqueLocations.size);
-          setStatus(`Done. Total results: ${data.total_results ?? "—"}`);
+          // Badges from backend.
+          setBadges(data.total_results ?? 0, data.total_locations ?? 0);
+          setStatus(`Done. Total jobs: ${data.total_results ?? "—"}`);
+
+
         } catch (e) {
           renderRows([]);
           setStatus(`Error: ${e.message}`);
@@ -535,7 +536,8 @@
           endDateEl.value = "";
           setStatus("Cleared.");
           renderRows([]);
-          setLocationBadge(0);
+          setBadges(0, 0);
+
         });
 
         renderRows([]);

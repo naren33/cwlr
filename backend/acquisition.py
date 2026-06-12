@@ -83,11 +83,12 @@ def _build_search_params(
         "start": int(start),
     }
 
-    # If location is blank/None, don't send the filter (return global jobs).
+    # If location is blank/None or location=all, don't send the filter (return global jobs).
     if location is not None:
         location_str = str(location).strip()
-        if location_str:
+        if location_str and location_str.lower() != "all":
             params["location"] = location_str
+
 
     if sort_by:
         params["sort_by"] = sort_by
@@ -204,11 +205,20 @@ def fetch_qualcomm_jobs(
         if current_start >= total_results:
             break
 
+    # Unique locations across returned jobs.
+    unique_locations = set()
+    for job in results:
+        for loc in (job.get("standardized_locations") or job.get("locations") or []) or []:
+            if loc:
+                unique_locations.add(str(loc))
+
     return {
         "source": "qualcomm",
         "results": results,
         "total_results": total_results,
+        "total_locations": len(unique_locations),
     }
+
 
 
 def _fetch_qualcomm_jobs_html_fallback(*args: Any, **kwargs: Any) -> Dict[str, Any]:
