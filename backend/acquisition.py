@@ -1,0 +1,266 @@
+from __future__ import annotations
+
+import datetime
+import re
+from typing import Any, Dict, Iterable, List, Optional, Union
+from urllib.parse import urljoin
+
+import requests
+from requests import RequestException
+
+QUALCOMM_BASE_URL = "https://careers.qualcomm.com"
+QUALCOMM_SEARCH_API = f"{QUALCOMM_BASE_URL}/api/pcsx/search"
+
+
+def _parse_date(value: Optional[Union[str, datetime.date, datetime.datetime]]) -> Optional[datetime.datetime]:
+    if value is None:
+        return None
+    if isinstance(value, datetime.datetime):
+        return value
+    if isinstance(value, datetime.date):
+        return datetime.datetime(value.year, value.month, value.day, tzinfo=datetime.timezone.utc)
+
+    try:
+        parsed = datetime.datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+        return parsed
+    except ValueError:
+        for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S"):
+            try:
+                parsed = datetime.datetime.strptime(value, fmt)
+                return parsed.replace(tzinfo=datetime.timezone.utc)
+            except ValueError:
+                continue
+    return None
+
+
+def _snake_case(value: str) -> str:
+    return "_".join(
+        part.lower()
+        for part in value.replace("-", "_").replace(" ", "_").split("_")
+        if part
+    )
+
+
+def _normalize_qualcomm_position(position: Dict[str, Any]) -> Dict[str, Any]:
+    posted_ts = position.get("postedTs")
+    posted_date = (
+        datetime.datetime.utcfromtimestamp(posted_ts).replace(tzinfo=datetime.timezone.utc).isoformat()
+        + "Z"
+        if isinstance(posted_ts, (int, float))
+        else None
+    )
+
+    return {
+        "source": "qualcomm",
+        "id": position.get("id") or position.get("displayJobId"),
+        "title": position.get("name"),
+        "department": position.get("department"),
+        "locations": position.get("locations") or [],
+        "standardized_locations": position.get("standardizedLocations") or [],
+        "posted_ts": posted_ts,
+        "posted_date": posted_date,
+        "work_location_option": position.get("workLocationOption"),
+        "job_url": urljoin(QUALCOMM_BASE_URL, position.get("positionUrl") or ""),
+        "ats_job_id": position.get("atsJobId"),
+        "raw": position,
+    }
+
+
+def _build_search_params(
+    query: Optional[str] = None,
+    locale: Optional[str] = None,
+    location: Optional[str] = None,
+    start: int = 0,
+    group_id: str = "qualcomm.com",
+    sort_by: Optional[str] = None,
+    filters: Optional[Dict[str, Union[str, Iterable[str]]]] = None,
+) -> Dict[str, Any]:
+    params: Dict[str, Any] = {
+        "domain": group_id,
+        "query": query or "",
+        "start": int(start),
+    }
+
+    if location:
+        params["location"] = location
+    if sort_by:
+        params["sort_by"] = sort_by
+    if locale:
+        params["hl"] = locale
+
+    if filters:
+        for filter_name, filter_value in filters.items():
+            if filter_value is None:
+                continue
+            key = f"filter_{_snake_case(filter_name)}"
+            if isinstance(filter_value, str):
+                params[key] = filter_value
+            else:
+                for item in filter_value:
+                    params.setdefault(key, [])
+                    params[key].append(str(item))
+
+    return params
+
+
+def _fetch_qualcomm_jobs_api(
+    query: Optional[str],
+    locale: Optional[str],
+    location: Optional[str],
+    start: int,
+    group_id: str,
+    sort_by: Optional[str],
+    filters: Optional[Dict[str, Union[str, Iterable[str]]]],
+) -> Dict[str, Any]:
+    params = _build_search_params(query, locale, location, start, group_id, sort_by, filters)
+    try:
+        response = requests.get(QUALCOMM_SEARCH_API, params=params, timeout=15)
+        response.raise_for_status()
+    except RequestException as exc:
+        raise RuntimeError(f"Qualcomm API request failed: {exc}") from exc
+
+    data = response.json()
+    if not isinstance(data, dict) or "data" not in data:
+        raise RuntimeError("Unexpected Qualcomm API response structure")
+
+    return data["data"]
+
+
+def _date_in_range(
+    posted_ts: Optional[Union[int, float]],
+    start_date: Optional[Union[str, datetime.date, datetime.datetime]],
+    end_date: Optional[Union[str, datetime.date, datetime.datetime]],
+) -> bool:
+    # If no timestamp is provided, include the item only when no date filters are set
+    if posted_ts is None:
+        return start_date is None and end_date is None
+
+    posted = datetime.datetime.utcfromtimestamp(posted_ts).replace(tzinfo=datetime.timezone.utc)
+    start = _parse_date(start_date)
+    end = _parse_date(end_date)
+
+    if start and posted < start:
+        return False
+    if end and posted > end:
+        return False
+    return True
+
+
+def fetch_qualcomm_jobs(
+    query: Optional[str] = None,
+    locale: Optional[str] = "en-US",
+    location: Optional[str] = None,
+    start: int = 0,
+    group_id: str = "qualcomm.com",
+    sort_by: Optional[str] = None,
+    filters: Optional[Dict[str, Union[str, Iterable[str]]]] = None,
+    start_date: Optional[Union[str, datetime.date, datetime.datetime]] = None,
+    end_date: Optional[Union[str, datetime.date, datetime.datetime]] = None,
+    max_results: Optional[int] = None,
+    allow_html_fallback: bool = False,
+) -> Dict[str, Any]:
+    """Fetch Qualcomm job listings using the Qualcomm careers JSON search API.
+
+    This function prefers the internal Qualcomm API at /api/pcsx/search and
+    normalizes the results into a shared schema.
+    """
+    results: List[Dict[str, Any]] = []
+    total_results = 0
+    current_start = start
+
+    while True:
+        try:
+            raw_data = _fetch_qualcomm_jobs_api(query, locale, location, current_start, group_id, sort_by, filters)
+        except Exception:
+            if allow_html_fallback:
+                raw_data = _fetch_qualcomm_jobs_html_fallback()
+            else:
+                raise
+        positions = raw_data.get("positions") or []
+        total_results = raw_data.get("count", total_results or len(positions))
+
+        normalized = [
+            _normalize_qualcomm_position(position)
+            for position in positions
+            if _date_in_range(position.get("postedTs"), start_date, end_date)
+        ]
+        results.extend(normalized)
+
+        if max_results is not None and len(results) >= max_results:
+            results = results[:max_results]
+            break
+
+        page_size = len(positions)
+        if page_size == 0:
+            break
+
+        current_start += page_size
+        if current_start >= total_results:
+            break
+
+    return {
+        "source": "qualcomm",
+        "results": results,
+        "total_results": total_results,
+    }
+
+
+def _fetch_qualcomm_jobs_html_fallback(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    # Best-effort HTML fallback: fetch the careers landing page and extract
+    # job links and brief metadata. This is fragile because the site relies
+    # on JavaScript; use only when the API is unavailable.
+    page_url = QUALCOMM_BASE_URL + "/careers/"
+    try:
+        resp = requests.get(page_url, timeout=15)
+        resp.raise_for_status()
+    except RequestException as exc:
+        raise RuntimeError(f"Failed to fetch Qualcomm careers page: {exc}") from exc
+
+    # Lazy import BeautifulSoup to avoid import-time dependency failures.
+    try:
+        from bs4 import BeautifulSoup  # type: ignore
+    except Exception:
+        raise RuntimeError("BeautifulSoup is required for HTML fallback but is not installed")
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    anchors = soup.find_all("a", href=True)
+    jobs = {}
+    for a in anchors:
+        href = a["href"]
+        if "/careers/job/" in href:
+            # Normalize URL and extract ID
+            position_url = href if href.startswith("/") else "/" + href
+            position_url = position_url.split("?")[0]
+            job_id = position_url.rstrip("/").split("/")[-1]
+            title = a.get_text(strip=True)
+            # try to find a nearby location element
+            loc = None
+            parent = a.parent
+            if parent:
+                loc_elem = parent.find(class_=re.compile(r"location|city|place")) if hasattr(parent, 'find') else None
+                if loc_elem:
+                    loc = loc_elem.get_text(strip=True)
+
+            jobs[job_id] = {
+                "id": job_id,
+                "name": title or None,
+                "locations": [loc] if loc else [],
+                "positionUrl": position_url,
+            }
+
+    positions = list(jobs.values())
+    return {
+        "positions": positions,
+        "count": len(positions),
+        "filterDef": None,
+        "resultsMetaData": {},
+    }
+
+
+if __name__ == "__main__":
+    sample = fetch_qualcomm_jobs(query="engineer", location="India", max_results=10)
+    print(sample["total_results"], "jobs fetched")
+    for item in sample["results"][:3]:
+        print(item["title"], item["job_url"], item["posted_date"])

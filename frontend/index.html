@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Qualcomm Jobs Fetcher</title>
+    <style>
+      :root {
+        --bg: #0b1220;
+        --panel: rgba(255, 255, 255, 0.06);
+        --panel2: rgba(255, 255, 255, 0.04);
+        --text: rgba(255, 255, 255, 0.9);
+        --muted: rgba(255, 255, 255, 0.65);
+        --accent: #4f8cff;
+        --border: rgba(255, 255, 255, 0.14);
+      }
+
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto,
+          Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+        background: radial-gradient(
+            1200px 700px at 30% 10%, rgba(79, 140, 255, 0.25), transparent 55%),
+          radial-gradient(
+            900px 500px at 80% 20%, rgba(126, 87, 255, 0.18), transparent 60%),
+          var(--bg);
+        color: var(--text);
+      }
+
+      .container {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 28px 18px 60px;
+      }
+
+      .header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 18px;
+        margin-bottom: 18px;
+      }
+
+      h1 {
+        font-size: 20px;
+        margin: 0;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+      }
+
+      .subtitle {
+        margin-top: 6px;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.35;
+      }
+
+      .card {
+        background: linear-gradient(180deg, var(--panel), var(--panel2));
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+        overflow: hidden;
+      }
+
+      .toolbar {
+        padding: 16px;
+        display: grid;
+        grid-template-columns: 1fr 140px;
+        gap: 12px;
+        align-items: end;
+      }
+
+      .grid2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+
+      label {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 8px;
+      }
+
+      input[type="text"],
+      input[type="number"],
+      select {
+        width: 100%;
+        box-sizing: border-box;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 10px;
+        padding: 10px 12px;
+        color: var(--text);
+        outline: none;
+      }
+
+      input[type="date"] {
+        width: 100%;
+        box-sizing: border-box;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 10px;
+        padding: 9px 12px;
+        color: var(--text);
+        outline: none;
+      }
+
+      .actions {
+        display: flex;
+        gap: 10px;
+        justify-content: flex-end;
+        align-items: center;
+        padding: 0 16px 16px;
+      }
+
+      button {
+        cursor: pointer;
+        border: 0;
+        border-radius: 12px;
+        padding: 10px 14px;
+        font-weight: 650;
+        color: white;
+        background: rgba(255, 255, 255, 0.09);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+
+      button.primary {
+        background: linear-gradient(135deg, rgba(79, 140, 255, 0.95), rgba(79, 140, 255, 0.55));
+        border: 1px solid rgba(79, 140, 255, 0.6);
+      }
+
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .toggleRow {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+      }
+
+      .seg {
+        display: flex;
+        gap: 8px;
+      }
+
+      .seg button {
+        padding: 7px 12px;
+        border-radius: 999px;
+        font-weight: 650;
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      .seg button[aria-pressed="true"] {
+        background: rgba(79, 140, 255, 0.25);
+        border-color: rgba(79, 140, 255, 0.55);
+      }
+
+      .status {
+        padding: 0 16px 16px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+
+      th, td {
+        padding: 12px 16px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        text-align: left;
+        vertical-align: top;
+      }
+
+      th {
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 700;
+        letter-spacing: 0.25px;
+      }
+
+      td a {
+        color: white;
+        text-decoration: none;
+        font-weight: 650;
+      }
+
+      td a:hover {
+        text-decoration: underline;
+      }
+
+      .muted { color: var(--muted); }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+      .chip {
+        font-size: 12px;
+        color: rgba(255,255,255,0.85);
+        border: 1px solid rgba(255,255,255,0.14);
+        background: rgba(255,255,255,0.05);
+        padding: 6px 10px;
+        border-radius: 999px;
+      }
+
+      .row-title { display: flex; gap: 12px; align-items: baseline; }
+      .row-title .tag {
+        font-size: 11px;
+        color: rgba(255,255,255,0.75);
+        border: 1px solid rgba(255,255,255,0.14);
+        background: rgba(255,255,255,0.05);
+        padding: 3px 8px;
+        border-radius: 999px;
+      }
+
+      footer {
+        margin-top: 16px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      @media (max-width: 720px) {
+        .toolbar { grid-template-columns: 1fr; }
+        .actions { justify-content: stretch; }
+        .actions button { width: 100%; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <div>
+          <h1>Qualcomm Jobs Fetcher</h1>
+          <div class="subtitle">
+            Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">server.py</span>.
+            Click “Fetch” to query jobs.
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div>
+            <label for="query">Search query</label>
+            <input id="query" type="text" value="engineer" />
+          </div>
+          <div>
+            <label for="location">Location</label>
+            <input id="location" type="text" value="India" />
+          </div>
+
+          <div>
+            <label for="start_date">Start date (optional)</label>
+            <input id="start_date" type="date" />
+          </div>
+          <div>
+            <label for="end_date">End date (optional)</label>
+            <input id="end_date" type="date" />
+          </div>
+
+          <div>
+            <label for="max_results">Max results</label>
+            <input id="max_results" type="number" min="1" value="20" />
+          </div>
+
+          <div>
+            <label for="locale">Locale (optional)</label>
+            <input id="locale" type="text" value="en-US" />
+          </div>
+
+          <div style="grid-column: 1 / -1;">
+            <div class="toggleRow">
+              <div>
+                <div style="font-weight: 700; font-size: 13px;">HTML fallback</div>
+                <div class="muted" style="font-size: 12px; margin-top: 2px;">
+                  If the Qualcomm JSON API fails, attempt a best-effort scrape.
+                </div>
+              </div>
+              <div class="seg" role="group" aria-label="HTML fallback">
+                <input type="hidden" id="allow_html_fallback" value="true" />
+                <button type="button" id="fallbackYes" aria-pressed="true">Yes</button>
+                <button type="button" id="fallbackNo" aria-pressed="false">No</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button id="fetchBtn" class="primary" type="button">Fetch</button>
+          <button id="clearBtn" type="button">Clear</button>
+        </div>
+
+        <div id="status" class="status">Ready.</div>
+
+        <div style="overflow:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 55%;">Job</th>
+                <th style="width: 25%;">Locations</th>
+                <th style="width: 20%;">Posted</th>
+              </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+
+        <div style="padding: 14px 16px;">
+          <footer>
+            Tip: open your browser at <span class="muted">http://127.0.0.1:8000</span> (this file must be served by a web server).
+          </footer>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // Use relative URL so the GUI works regardless of the host/port it is opened from.
+      const q = $("query");
+
+      const locationEl = $("location");
+      const maxResultsEl = $("max_results");
+      const localeEl = $("locale");
+      const startDateEl = $("start_date");
+      const endDateEl = $("end_date");
+
+      const allowHtmlFallbackHidden = $("allow_html_fallback");
+      const fallbackYes = $("fallbackYes");
+      const fallbackNo = $("fallbackNo");
+
+      const tbody = $("tbody");
+      const statusEl = $("status");
+      const fetchBtn = $("fetchBtn");
+      const clearBtn = $("clearBtn");
+
+      function $(id) {
+        return document.getElementById(id);
+      }
+
+      function setStatus(msg) {
+        statusEl.textContent = msg;
+      }
+
+      function setFallback(enabled) {
+        allowHtmlFallbackHidden.value = enabled ? "true" : "false";
+        fallbackYes.setAttribute("aria-pressed", String(enabled));
+        fallbackNo.setAttribute("aria-pressed", String(!enabled));
+        fallbackYes.style.background = enabled
+          ? "linear-gradient(135deg, rgba(79, 140, 255, 0.9), rgba(79, 140, 255, 0.55))"
+          : "rgba(255,255,255,0.05)";
+        fallbackYes.style.borderColor = enabled ? "rgba(79, 140, 255, 0.55)" : "rgba(255,255,255,0.12)";
+      }
+
+      setFallback(true);
+      fallbackYes.addEventListener("click", () => setFallback(true));
+      fallbackNo.addEventListener("click", () => setFallback(false));
+
+      function escapeHtml(s) {
+        return String(s)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#039;");
+      }
+
+      function formatPosted(posted_date, posted_ts) {
+        if (posted_date) return posted_date;
+        if (posted_ts) return new Date(posted_ts * 1000).toISOString();
+        return "—";
+      }
+
+      function renderRows(results) {
+        tbody.innerHTML = "";
+        if (!results || results.length === 0) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = '<td colspan="3" style="color: var(--muted);">No results</td>';
+          tbody.appendChild(tr);
+          return;
+        }
+
+        for (const job of results) {
+          const title = job.title || "Untitled";
+          const dept = job.department || "";
+          const locs = (job.standardized_locations && job.standardized_locations.length)
+            ? job.standardized_locations
+            : (job.locations || []);
+
+          const posted = formatPosted(job.posted_date, job.posted_ts);
+          const jobUrl = job.job_url || "";
+          const tag = job.source || "—";
+
+          const tr = document.createElement("tr");
+
+          const td1 = document.createElement("td");
+          td1.innerHTML = `
+            <div class="row-title">
+              <span class="tag">${escapeHtml(tag)}</span>
+              <div>
+                ${jobUrl ? `<a href="${escapeHtml(jobUrl)}" target="_blank" rel="noreferrer">${escapeHtml(title)}</a>` : `${escapeHtml(title)}`}
+                ${dept ? `<div class="muted" style="margin-top:4px; font-size:12px;">${escapeHtml(dept)}</div>` : ""}
+              </div>
+            </div>
+          `;
+
+          const td2 = document.createElement("td");
+          td2.innerHTML = `<div class="chips">${locs.map(l => `<span class="chip">${escapeHtml(l)}</span>`).join("")}</div>`;
+
+          const td3 = document.createElement("td");
+          td3.innerHTML = `<div>${escapeHtml(posted)}</div>`;
+
+          tr.appendChild(td1);
+          tr.appendChild(td2);
+          tr.appendChild(td3);
+          tbody.appendChild(tr);
+        }
+      }
+
+      function buildQueryString(params) {
+        const usp = new URLSearchParams();
+        for (const [k, v] of Object.entries(params)) {
+          if (v === undefined || v === null || v === "") continue;
+          usp.set(k, String(v));
+        }
+        return usp.toString();
+      }
+
+      async function fetchJobs() {
+        const query = q.value.trim();
+        const location = locationEl.value.trim();
+        const maxResults = maxResultsEl.value ? Number(maxResultsEl.value) : undefined;
+        const locale = localeEl.value.trim() || undefined;
+        const start_date = startDateEl.value || undefined;
+        const end_date = endDateEl.value || undefined;
+        const allow_html_fallback = allowHtmlFallbackHidden.value;
+
+        if (!query) {
+          setStatus("Please enter a search query.");
+          return;
+        }
+
+        fetchBtn.disabled = true;
+        setStatus("Fetching…");
+
+        try {
+          const qs = buildQueryString({
+            query,
+            location,
+            max_results: maxResults,
+            locale,
+            start_date,
+            end_date,
+            allow_html_fallback,
+          });
+          const url = `http://127.0.0.1:8000/qualcomm?${qs}`;
+
+          console.log("Calling URL:", url);
+
+          const resp = await fetch(url);
+
+          console.log("Status:", resp.status);
+          console.log("Content-Type:", resp.headers.get("content-type"));
+
+          const contentType =
+              resp.headers.get("content-type") || "";
+
+          if (!contentType.includes("application/json")) {
+              const text = await resp.text();
+
+              throw new Error(
+                  `Expected JSON but received:\n${text.substring(0, 300)}`
+              );
+          }
+
+          const text = await resp.text();
+
+          console.log("RAW RESPONSE:");
+          console.log(text);
+
+          const data = JSON.parse(text);
+
+          if (!resp.ok) {
+            throw new Error(data && data.error ? data.error : `HTTP ${resp.status}`);
+          }
+
+          renderRows(data.results);
+          setStatus(`Done. Total results: ${data.total_results ?? "—"}`);
+        } catch (e) {
+          renderRows([]);
+          setStatus(`Error: ${e.message}`);
+        } finally {
+          fetchBtn.disabled = false;
+        }
+      }
+
+      async function init() {
+        fetchBtn.addEventListener("click", fetchJobs);
+        clearBtn.addEventListener("click", () => {
+          q.value = "";
+          locationEl.value = "";
+          maxResultsEl.value = "20";
+          localeEl.value = "en-US";
+          startDateEl.value = "";
+          endDateEl.value = "";
+          setStatus("Cleared.");
+          renderRows([]);
+        });
+
+        renderRows([]);
+      }
+
+      init();
+    </script>
+  </body>
+</html>
+

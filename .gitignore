@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# FastAPI / Python web
+*.log
+*.db
+*.sqlite3
+*.sqlite
+
+# Environment variables
+.env
+.env.*
+
+# Cache files
+.mypy_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.migration_cache/
+
+# macOS
+.DS_Store
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# Build artifacts
+dist/
+build/
+*.egg-info/
+
+# Optional: typing
+*.pyd

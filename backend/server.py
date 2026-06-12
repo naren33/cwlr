@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import urllib.parse
+import sys
+import traceback
+import time
+
+from acquisition import fetch_qualcomm_jobs
+
+
+class Handler(BaseHTTPRequestHandler):
+
+    def _set_cors_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+    def _send_json(self, status_code, payload):
+        body = json.dumps(
+            payload,
+            ensure_ascii=False
+        ).encode("utf-8")
+
+        self.send_response(status_code)
+        self._set_cors_headers()
+
+        self.send_header(
+            "Content-Type",
+            "application/json; charset=utf-8"
+        )
+        self.send_header(
+            "Content-Length",
+            str(len(body))
+        )
+        self.send_header(
+            "Cache-Control",
+            "no-cache, no-store, must-revalidate"
+        )
+
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._set_cors_headers()
+        self.end_headers()
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+
+        # -----------------------------
+        # Health endpoint
+        # -----------------------------
+        if parsed.path == "/health":
+            self._send_json(
+                200,
+                {
+                    "status": "ok",
+                    "service": "qualcomm-job-fetcher",
+                    "timestamp": int(time.time())
+                }
+            )
+            return
+
+        # -----------------------------
+        # Qualcomm endpoint
+        # -----------------------------
+        if parsed.path != "/qualcomm":
+            self._send_json(
+                404,
+                {
+                    "error": "Endpoint not found",
+                    "available_endpoints": [
+                        "/qualcomm",
+                        "/health"
+                    ]
+                }
+            )
+            return
+
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        def get(key, default=None):
+            return qs.get(key, [default])[0]
+
+        query = get("query")
+        locale = get("locale")
+        location = get("location")
+        sort_by = get("sort_by")
+        start_date = get("start_date")
+        end_date = get("end_date")
+
+        try:
+            start = int(get("start") or 0)
+        except (ValueError, TypeError):
+            start = 0
+
+        try:
+            max_results = (
+                int(get("max_results"))
+                if get("max_results")
+                else None
+            )
+        except (ValueError, TypeError):
+            max_results = None
+
+        allow_html_fallback = (
+            str(get("allow_html_fallback") or "")
+            .lower()
+            in ("1", "true", "yes")
+        )
+
+        request_start = time.time()
+
+        try:
+            print("\n" + "=" * 60)
+            print("[REQUEST]")
+            print(f"query      : {query}")
+            print(f"location   : {location}")
+            print(f"locale     : {locale}")
+            print(f"max_results: {max_results}")
+            print("=" * 60)
+
+            result = fetch_qualcomm_jobs(
+                query=query,
+                locale=locale,
+                location=location,
+                start=start,
+                sort_by=sort_by,
+                start_date=start_date,
+                end_date=end_date,
+                max_results=max_results,
+                allow_html_fallback=allow_html_fallback,
+            )
+
+            elapsed = round(
+                time.time() - request_start,
+                2
+            )
+
+            print(
+                f"[SUCCESS] Completed in {elapsed} seconds"
+            )
+
+            if isinstance(result, dict):
+                result["response_time_seconds"] = elapsed
+
+            self._send_json(200, result)
+
+        except Exception as e:
+            elapsed = round(
+                time.time() - request_start,
+                2
+            )
+
+            print(
+                f"[ERROR] Failed after {elapsed} seconds"
+            )
+
+            traceback.print_exc()
+
+            self._send_json(
+                500,
+                {
+                    "error": str(e),
+                    "type": type(e).__name__,
+                    "response_time_seconds": elapsed
+                }
+            )
+
+    def log_message(self, format, *args):
+        sys.stdout.write(
+            "%s - - [%s] %s\n"
+            % (
+                self.address_string(),
+                self.log_date_time_string(),
+                format % args,
+            )
+        )
+
+
+def run(port: int = 8000):
+    server_address = ("", port)
+
+    httpd = HTTPServer(
+        server_address,
+        Handler
+    )
+
+    print("\n" + "=" * 60)
+    print("QUALCOMM JOB FETCHER SERVER")
+    print("=" * 60)
+    print(f"Server running : http://127.0.0.1:{port}")
+    print(f"Health Check   : http://127.0.0.1:{port}/health")
+    print(f"Jobs API       : http://127.0.0.1:{port}/qualcomm")
+    print("=" * 60)
+
+    try:
+        httpd.serve_forever()
+
+    except KeyboardInterrupt:
+        print("\nStopping server...")
+
+    finally:
+        httpd.server_close()
+        print("Server stopped.")
+
+
+if __name__ == "__main__":
+    port = 8000
+
+    if len(sys.argv) > 1:
+        try:
+            port = int(sys.argv[1])
+        except Exception:
+            pass
+
+    run(port)
