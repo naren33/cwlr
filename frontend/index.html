@@ -276,6 +276,17 @@
             <input id="locale" type="text" value="en-US" />
           </div>
 
+          <div>
+            <label for="days_filter">Latest jobs</label>
+            <select id="days_filter">
+              <option value="" selected>All Time</option>
+              <option value="1">Today</option>
+              <option value="3">Last 3 Days</option>
+              <option value="7">Last 7 Days</option>
+              <option value="30">Last 30 Days</option>
+            </select>
+          </div>
+
           <div style="grid-column: 1 / -1;">
             <div class="toggleRow">
               <div>
@@ -337,7 +348,10 @@
       const startDateEl = $("start_date");
       const endDateEl = $("end_date");
 
+      const daysFilterEl = $("days_filter");
+
       const allowHtmlFallbackHidden = $("allow_html_fallback");
+
       const fallbackYes = $("fallbackYes");
       const fallbackNo = $("fallbackNo");
 
@@ -398,6 +412,8 @@
 
       function renderRows(results) {
         tbody.innerHTML = "";
+        const nowMs = Date.now();
+
         if (!results || results.length === 0) {
           const tr = document.createElement("tr");
           tr.innerHTML = '<td colspan="3" style="color: var(--muted);">No results</td>';
@@ -405,8 +421,11 @@
           return;
         }
 
+        const activeDaysFilter = daysFilterEl ? (daysFilterEl.value ? Number(daysFilterEl.value) : null) : null;
+
         for (const job of results) {
           const title = job.title || "Untitled";
+
           const dept = job.department || "";
           const locs = (job.standardized_locations && job.standardized_locations.length)
             ? job.standardized_locations
@@ -419,15 +438,34 @@
           const tr = document.createElement("tr");
 
           const td1 = document.createElement("td");
+
+          const postedTs = job.posted_ts;
+          const isNew =
+            typeof postedTs === "number" &&
+            !Number.isNaN(postedTs) &&
+            postedTs * 1000 >= (nowMs - 7 * 24 * 60 * 60 * 1000);
+
+          const newBadgeHtml = isNew
+            ? `<span class="tag" style="border-color: rgba(79,140,255,0.75); background: rgba(79,140,255,0.18); color: rgba(255,255,255,0.95);">NEW</span>`
+            : "";
+
+          const activeFilterHtml =
+            activeDaysFilter && activeDaysFilter > 0
+              ? `<span class="tag">${escapeHtml(String(activeDaysFilter))}d</span>`
+              : "";
+
           td1.innerHTML = `
             <div class="row-title">
               <span class="tag">${escapeHtml(tag)}</span>
+              ${newBadgeHtml}
+              ${activeFilterHtml}
               <div>
                 ${jobUrl ? `<a href="${escapeHtml(jobUrl)}" target="_blank" rel="noreferrer">${escapeHtml(title)}</a>` : `${escapeHtml(title)}`}
                 ${dept ? `<div class="muted" style="margin-top:4px; font-size:12px;">${escapeHtml(dept)}</div>` : ""}
               </div>
             </div>
           `;
+
 
           const td2 = document.createElement("td");
           td2.innerHTML = `<div class="chips">${locs.map(l => `<span class="chip">${escapeHtml(l)}</span>`).join("")}</div>`;
@@ -459,6 +497,8 @@
         const locale = localeEl.value.trim() || undefined;
         const start_date = startDateEl.value || undefined;
         const end_date = endDateEl.value || undefined;
+        const days_filter = daysFilterEl ? (daysFilterEl.value || undefined) : undefined;
+
         const allow_html_fallback = allowHtmlFallbackHidden.value;
 
         if (!query) {
@@ -479,7 +519,9 @@
             start_date,
             end_date,
             allow_html_fallback,
+            days_filter,
           });
+
           const url = `http://127.0.0.1:8000/qualcomm?${qs}`;
 
           console.log("Calling URL:", url);
@@ -514,7 +556,10 @@
           renderRows(data.results);
           // Badges from backend.
           setBadges(data.total_results ?? 0, data.total_locations ?? 0);
-          setStatus(`Done. Total jobs: ${data.total_results ?? "—"}`);
+          const selectedDays = daysFilterEl && daysFilterEl.value ? Number(daysFilterEl.value) : null;
+          const filterText = selectedDays ? `Filter: Last ${selectedDays} Days` : "Filter: All Time";
+          setStatus(`Done. Total jobs: ${data.total_results ?? "—"} · ${filterText}`);
+
 
 
         } catch (e) {

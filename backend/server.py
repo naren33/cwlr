@@ -6,6 +6,9 @@ import urllib.parse
 import sys
 import traceback
 import time
+import datetime
+
+
 
 from acquisition import fetch_qualcomm_jobs
 
@@ -102,6 +105,20 @@ class Handler(BaseHTTPRequestHandler):
         start_date = get("start_date")
         end_date = get("end_date")
 
+        days_filter = get("days_filter")
+        try:
+            days_filter_int = int(days_filter) if days_filter is not None else None
+        except (ValueError, TypeError):
+            days_filter_int = None
+
+        # days_filter maps to posted_date range:
+        # 1, 3, 7, 30 days back from now (UTC). Applied server-side.
+        if days_filter_int in (1, 3, 7, 30):
+            now = datetime.datetime.now(datetime.timezone.utc)
+            start_date = (now - datetime.timedelta(days=days_filter_int)).isoformat()
+            end_date = now.isoformat()
+
+
         try:
             start = int(get("start") or 0)
         except (ValueError, TypeError):
@@ -144,6 +161,7 @@ class Handler(BaseHTTPRequestHandler):
                 max_results=max_results,
                 allow_html_fallback=allow_html_fallback,
             )
+
 
             elapsed = round(
                 time.time() - request_start,

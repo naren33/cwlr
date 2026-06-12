@@ -193,9 +193,14 @@ def fetch_qualcomm_jobs(
         ]
         results.extend(normalized)
 
-        if max_results is not None and len(results) >= max_results:
+        # Apply max_results only after filtering + sorting.
+        # Keep collecting pages until either:
+        # - we collected enough to satisfy max_results after sorting, or
+        # - there are no more pages.
+        if max_results is not None and len(results) >= max_results and not (start_date or end_date):
             results = results[:max_results]
             break
+
 
         page_size = len(positions)
         if page_size == 0:
@@ -205,19 +210,49 @@ def fetch_qualcomm_jobs(
         if current_start >= total_results:
             break
 
+    # Sort newest -> oldest by posted_ts/posted_date.
+    def _sort_key(job: Dict[str, Any]) -> float:
+        posted_ts = job.get("posted_ts")
+        if isinstance(posted_ts, (int, float)):
+            return float(posted_ts)
+        # Fallback to ISO date parsing.
+        pd = job.get("posted_date")
+        parsed = _parse_date(pd)
+        return parsed.timestamp() if parsed else 0.0
+
+    results.sort(key=_sort_key, reverse=True)
+
+    # If a date filter is applied, total_results should reflect the filtered set size.
+    filtered_total_results = len(results) if (start_date or end_date) else total_results
+
     # Unique locations across returned jobs.
+    # Support multiple possible schema shapes (strings or dicts)
+    # because Qualcomm normalization can vary.
     unique_locations = set()
     for job in results:
-        for loc in (job.get("standardized_locations") or job.get("locations") or []) or []:
-            if loc:
+        raw_locs = job.get("standardized_locations") or job.get("locations") or []
+
+        for loc in raw_locs or []:
+            if not loc:
+                continue
+            if isinstance(loc, str):
+                unique_locations.add(loc)
+            elif isinstance(loc, dict):
+                # Try common keys.
+                v = loc.get("name") or loc.get("label") or loc.get("location") or loc.get("value")
+                if v:
+                    unique_locations.add(str(v))
+            else:
                 unique_locations.add(str(loc))
+
 
     return {
         "source": "qualcomm",
         "results": results,
-        "total_results": total_results,
+        "total_results": filtered_total_results,
         "total_locations": len(unique_locations),
     }
+
 
 
 
