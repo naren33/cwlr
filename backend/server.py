@@ -89,8 +89,29 @@ class Handler(BaseHTTPRequestHandler):
             return qs.get(key, [default])[0]
 
         query = get("query")
+        if query is not None:
+            query_str = str(query).strip()
+            query = query_str if query_str else None
+
         locale = get("locale")
         location = get("location")
+
+        # Optional client geolocation for geo-aware sorting.
+        # Expected formats:
+        # - client_geo=lat,lon
+        client_geo = get("client_geo")
+        client_lat = None
+        client_lon = None
+        if client_geo is not None:
+            try:
+                parts = str(client_geo).split(",")
+                if len(parts) == 2:
+                    client_lat = float(parts[0].strip())
+                    client_lon = float(parts[1].strip())
+            except (ValueError, TypeError):
+                client_lat = None
+                client_lon = None
+
 
         # Make location optional.
         # - empty/whitespace => global jobs (no Qualcomm location filter)
@@ -156,6 +177,9 @@ class Handler(BaseHTTPRequestHandler):
                 query=query,
                 locale=locale,
                 location=location,
+                client_lat=client_lat,
+                client_lon=client_lon,
+
                 start=start,
                 sort_by=sort_by,
                 start_date=start_date,

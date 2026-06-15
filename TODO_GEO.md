@@ -1,0 +1,9 @@
+- [ ] Plan & implement browser geolocation (optional) to get user coordinates
+- [ ] Extend backend `/qualcomm` to accept `client_geo=lat,lon` (or separate params) and compute proximity ordering
+- [ ] Implement city/state/country normalization from Qualcomm `standardized_locations` / `locations`
+- [ ] Add seeded India city lat/lon map (Hyderabad, Bangalore, Chennai + common cities like Mumbai/Delhi/Pune/Kolkata/Chandigarh/Ahmedabad/etc. as decided)
+- [ ] Reorder results: proximity group (nearest city first) then newest posted
+- [ ] Add HOT badge rule: posted within X days (default 3) AND keywords in title/department (hiring/urgent/immediate)
+- [ ] Update frontend UI: add badge(s) (HOT/IMMEDIATE) and show detected location summary
+- [ ] Sanity test: empty query + specific location + all locations, verify sorting & badges
+- [ ] Commit with message `feat: geo-aware sorting + hot hiring badges`

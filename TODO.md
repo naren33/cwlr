@@ -1,14 +1,8 @@
-- [ ] Create/checkout branch feature/date-filter
-- [ ] Update backend/server.py: parse days_filter from query, map to start_date/end_date, pass to fetch_qualcomm_jobs, ensure default is no filter
-- [ ] Update backend/acquisition.py: ensure filtering by posted_date/posted_ts happens before applying max_results; sort results desc by posted_ts (fallback posted_date)
-- [ ] Update backend acquisition return payload to include posted_ts ordering already applied
-- [ ] Update frontend/index.html: add dropdown (All Time, Today, Last 3 Days, Last 7 Days, Last 30 Days)
-- [ ] Update frontend: send days_filter values to /qualcomm as days_filter=1/3/7/30
-- [ ] Frontend: show NEW badge for jobs posted within last 7 days
-- [ ] Frontend: show active filter status (e.g., “Filter: Last 7 Days”)
-- [ ] Update docs/API.md: document days_filter supported values
-- [ ] Update docs/release notes or equivalent to mention v1.5.0 (if applicable)
-- [ ] Run quick sanity check (start server, load frontend, try filters)
-- [ ] Commit changes with message `feat: add latest jobs filter`
-- [ ] Create tag `v1.5.0`
+- [ ] Create branch feature/empty-query-handling
+- [ ] Update backend/server.py to accept empty/whitespace query and treat it as None/no query filter
+- [ ] Update backend/acquisition.py (_build_search_params) so query="" does not get sent as an empty string filter (send no query param or treat as None)
+- [ ] Update frontend/index.html to remove the client-side validation that blocks empty query (or only block truly null/undefined cases)
+- [ ] Sanity test: start server, call /qualcomm?location=India with no query (or query=) and confirm results returned
+- [ ] Run a second test: empty query + blank location returns all jobs globally
+- [ ] Commit with message `fix: allow empty search query to fetch jobs by location`
 

@@ -414,6 +414,12 @@
         tbody.innerHTML = "";
         const nowMs = Date.now();
 
+        // HOT/IMMEDIATE rules (client-side display only).
+        // Server already reorders results; badges are computed here for flexibility.
+        const HOT_KEYWORDS = ["hiring", "urgent", "immediate"];
+        const HOT_DAYS = 3;
+
+
         if (!results || results.length === 0) {
           const tr = document.createElement("tr");
           tr.innerHTML = '<td colspan="3" style="color: var(--muted);">No results</td>';
@@ -449,6 +455,21 @@
             ? `<span class="tag" style="border-color: rgba(79,140,255,0.75); background: rgba(79,140,255,0.18); color: rgba(255,255,255,0.95);">NEW</span>`
             : "";
 
+          const titleLower = String(title || "").toLowerCase();
+          const deptLower = String(dept || "").toLowerCase();
+          const hasHotKeyword = HOT_KEYWORDS.some(k => titleLower.includes(k) || deptLower.includes(k));
+
+          let hotBadgeHtml = "";
+          if (typeof postedTs === "number" && !Number.isNaN(postedTs) && hasHotKeyword) {
+            const hotMs = HOT_DAYS * 24 * 60 * 60 * 1000;
+            if (postedTs * 1000 >= (nowMs - hotMs)) {
+              // Prefer IMMEDIATE if that keyword is present.
+              const label = titleLower.includes("immediate") || deptLower.includes("immediate") ? "IMMEDIATE" : "HOT";
+              hotBadgeHtml = `<span class="tag" style="border-color: rgba(255,140,79,0.75); background: rgba(255,140,79,0.18); color: rgba(255,255,255,0.95);">${label}</span>`;
+            }
+          }
+
+
           const activeFilterHtml =
             activeDaysFilter && activeDaysFilter > 0
               ? `<span class="tag">${escapeHtml(String(activeDaysFilter))}d</span>`
@@ -458,7 +479,9 @@
             <div class="row-title">
               <span class="tag">${escapeHtml(tag)}</span>
               ${newBadgeHtml}
+              ${hotBadgeHtml}
               ${activeFilterHtml}
+
               <div>
                 ${jobUrl ? `<a href="${escapeHtml(jobUrl)}" target="_blank" rel="noreferrer">${escapeHtml(title)}</a>` : `${escapeHtml(title)}`}
                 ${dept ? `<div class="muted" style="margin-top:4px; font-size:12px;">${escapeHtml(dept)}</div>` : ""}
@@ -491,6 +514,31 @@
 
       async function fetchJobs() {
         const query = q.value.trim();
+
+        // Optional: browser geo ordering.
+        let client_geo = undefined;
+        try {
+          if (navigator.geolocation) {
+            const pos = await new Promise((resolve, reject) => {
+              navigator.geolocation.getCurrentPosition(resolve, reject, {
+                enableHighAccuracy: false,
+                timeout: 5000,
+                maximumAge: 60 * 1000,
+              });
+            });
+            if (pos && pos.coords) {
+              const lat = pos.coords.latitude;
+              const lon = pos.coords.longitude;
+              if (typeof lat === "number" && typeof lon === "number") {
+                client_geo = `${lat},${lon}`;
+              }
+            }
+          }
+        } catch (e) {
+          // ignore geo errors; sorting will fall back to posted_date desc
+          client_geo = undefined;
+        }
+
         const rawLocation = locationEl.value;
         const location = rawLocation ? rawLocation.trim() : "";
         const maxResults = maxResultsEl.value ? Number(maxResultsEl.value) : undefined;
@@ -501,10 +549,9 @@
 
         const allow_html_fallback = allowHtmlFallbackHidden.value;
 
-        if (!query) {
-          setStatus("Please enter a search query.");
-          return;
-        }
+        // Allow empty query: fetch jobs for the chosen location (or all locations if location is blank).
+        // Backend will treat empty/whitespace query as "no query filter".
+
 
         fetchBtn.disabled = true;
         setStatus("Fetching…");
@@ -512,9 +559,12 @@
         try {
           // If location is blank, do not send it to the backend.
           const qs = buildQueryString({
-            query,
+            query: query || undefined,
             location: location || undefined,
+
+            client_geo,
             max_results: maxResults,
+
             locale,
             start_date,
             end_date,

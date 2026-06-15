@@ -79,9 +79,16 @@ def _build_search_params(
 ) -> Dict[str, Any]:
     params: Dict[str, Any] = {
         "domain": group_id,
-        "query": query or "",
         "start": int(start),
     }
+
+    # If query is blank/None, don't send the parameter so the backend treats it as
+    # "no query filter" (global jobs within the selected location).
+    if query is not None:
+        query_str = str(query).strip()
+        if query_str:
+            params["query"] = query_str
+
 
     # If location is blank/None or location=all, don't send the filter (return global jobs).
     if location is not None:
@@ -157,7 +164,10 @@ def fetch_qualcomm_jobs(
     query: Optional[str] = None,
     locale: Optional[str] = "en-US",
     location: Optional[str] = None,
+    client_lat: Optional[float] = None,
+    client_lon: Optional[float] = None,
     start: int = 0,
+
     group_id: str = "qualcomm.com",
     sort_by: Optional[str] = None,
     filters: Optional[Dict[str, Union[str, Iterable[str]]]] = None,
@@ -210,12 +220,99 @@ def fetch_qualcomm_jobs(
         if current_start >= total_results:
             break
 
+    # Optional geo-aware ordering.
+    # If client coordinates are provided, we reorder results by proximity to the user
+    # (nearest mapped India city first) and then by newest posted_ts.
+    if client_lat is not None and client_lon is not None:
+        geo_city_coords = {
+            # India major cities (extendable)
+            "Hyderabad": (17.3850, 78.4867),
+            "Bangalore": (12.9716, 77.5946),
+            "Bengaluru": (12.9716, 77.5946),
+            "Chennai": (13.0827, 80.2707),
+            "Mumbai": (19.0760, 72.8777),
+            "Delhi": (28.6139, 77.2090),
+            "New Delhi": (28.6139, 77.2090),
+            "Pune": (18.5204, 73.8567),
+            "Kolkata": (22.5726, 88.3639),
+            "Ahmedabad": (23.0225, 72.5714),
+            "Jaipur": (26.9124, 75.7873),
+            "Lucknow": (26.8467, 80.9462),
+            "Nagpur": (21.1458, 79.0882),
+            "Coimbatore": (11.0168, 76.9558),
+            "Kochi": (9.9312, 76.2673),
+            "Gurgaon": (28.4595, 77.0266),
+            "Noida": (28.5355, 77.3910),
+            "Chandigarh": (30.7333, 76.7794),
+        }
+
+        def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+            import math
+
+            R = 6371.0
+            phi1 = math.radians(lat1)
+            phi2 = math.radians(lat2)
+            dphi = math.radians(lat2 - lat1)
+            dlambda = math.radians(lon2 - lon1)
+            a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+            c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+            return R * c
+
+        def _extract_first_india_city_label(job: Dict[str, Any]) -> Optional[str]:
+            # Try standardized_locations first (strings like "Hyderabad, TS, IN")
+            raw_locs = job.get("standardized_locations") or job.get("locations") or []
+            for loc in raw_locs or []:
+                if not loc:
+                    continue
+                if isinstance(loc, str):
+                    # city is usually before first comma
+                    city = loc.split(",")[0].strip()
+                    if city:
+                        return city
+                elif isinstance(loc, dict):
+                    v = loc.get("name") or loc.get("label") or loc.get("location") or loc.get("value")
+                    if v:
+                        city = str(v).split(",")[0].strip()
+                        if city:
+                            return city
+            return None
+
+        def _posted_sort_ts(job: Dict[str, Any]) -> float:
+            posted_ts = job.get("posted_ts")
+            if isinstance(posted_ts, (int, float)):
+                return float(posted_ts)
+            pd = job.get("posted_date")
+            parsed = _parse_date(pd)
+            return parsed.timestamp() if parsed else 0.0
+
+        def _proximity_distance_km(job: Dict[str, Any]) -> float:
+            city = _extract_first_india_city_label(job)
+            if not city:
+                return float("inf")
+            # Normalize city aliases
+            if city in geo_city_coords:
+                lat2, lon2 = geo_city_coords[city]
+            else:
+                # try aliases by containment
+                matched = None
+                for k in geo_city_coords.keys():
+                    if city.lower() == k.lower() or city.lower().startswith(k.lower()):
+                        matched = k
+                        break
+                if matched is None:
+                    return float("inf")
+                lat2, lon2 = geo_city_coords[matched]
+            return _haversine_km(float(client_lat), float(client_lon), lat2, lon2)
+
+        results.sort(key=lambda j: (_proximity_distance_km(j), -_posted_sort_ts(j)))
+
     # Sort newest -> oldest by posted_ts/posted_date.
     # Qualcomm UI may show a different (non-date) ordering; we keep the server deterministic
     # but make it configurable so the client can match the UI when needed.
     sort_mode = None
     if isinstance(filters, dict):
         sort_mode = filters.get("sort_mode")
+
 
     def _sort_key(job: Dict[str, Any]) -> float:
         posted_ts = job.get("posted_ts")
