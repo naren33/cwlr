@@ -102,6 +102,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
         sort_by = get("sort_by")
+        sort_mode = get("sort_mode")
+
         start_date = get("start_date")
         end_date = get("end_date")
 
@@ -160,7 +162,9 @@ class Handler(BaseHTTPRequestHandler):
                 end_date=end_date,
                 max_results=max_results,
                 allow_html_fallback=allow_html_fallback,
+                filters={"sort_mode": sort_mode} if sort_mode else None,
             )
+
 
 
             elapsed = round(

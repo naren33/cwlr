@@ -520,7 +520,10 @@
             end_date,
             allow_html_fallback,
             days_filter,
+            // Match Qualcomm UI ordering when present.
+            sort_mode: "none",
           });
+
 
           const url = `http://127.0.0.1:8000/qualcomm?${qs}`;
 

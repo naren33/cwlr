@@ -211,19 +211,32 @@ def fetch_qualcomm_jobs(
             break
 
     # Sort newest -> oldest by posted_ts/posted_date.
+    # Qualcomm UI may show a different (non-date) ordering; we keep the server deterministic
+    # but make it configurable so the client can match the UI when needed.
+    sort_mode = None
+    if isinstance(filters, dict):
+        sort_mode = filters.get("sort_mode")
+
     def _sort_key(job: Dict[str, Any]) -> float:
         posted_ts = job.get("posted_ts")
         if isinstance(posted_ts, (int, float)):
             return float(posted_ts)
-        # Fallback to ISO date parsing.
         pd = job.get("posted_date")
         parsed = _parse_date(pd)
         return parsed.timestamp() if parsed else 0.0
 
-    results.sort(key=_sort_key, reverse=True)
+    if sort_mode in (None, "date_desc"):
+        results.sort(key=_sort_key, reverse=True)
+    elif sort_mode == "none":
+        # Keep API order.
+        pass
+    else:
+        # Unknown mode: fallback to deterministic date ordering.
+        results.sort(key=_sort_key, reverse=True)
 
     # If a date filter is applied, total_results should reflect the filtered set size.
     filtered_total_results = len(results) if (start_date or end_date) else total_results
+
 
     # Unique locations across returned jobs.
     # Support multiple possible schema shapes (strings or dicts)
