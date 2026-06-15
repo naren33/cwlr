@@ -11,6 +11,8 @@ import datetime
 
 
 from acquisition import fetch_qualcomm_jobs
+from ats_scoring import extract_keywords, score_resume_to_jd, score_text_to_keywords
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -50,8 +52,59 @@ class Handler(BaseHTTPRequestHandler):
         self._set_cors_headers()
         self.end_headers()
 
+    def _read_json_body(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (ValueError, TypeError):
+            length = 0
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length)
+        if not raw:
+            return {}
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            return {}
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+
+        if parsed.path == "/ats/score":
+            body = self._read_json_body()
+            resume_text = body.get("resume_text") or ""
+            jd_text = body.get("jd_text") or ""
+
+            # Compute JD keywords + resume match.
+            jd_keywords = extract_keywords(jd_text)
+            result = score_resume_to_jd(
+                resume_text=resume_text,
+                jd_text=jd_text,
+                jd_keywords=jd_keywords,
+            )
+
+            self._send_json(
+                200,
+                {
+                    "match_percent": result.match_percent,
+                    "matched_keywords": result.matched_keywords,
+                    "missing_keywords": result.missing_keywords,
+                    "jd_keywords": jd_keywords,
+                },
+            )
+            return
+
+        self._send_json(
+            404,
+            {
+                "error": "Endpoint not found",
+                "available_endpoints": ["/ats/score"],
+            },
+        )
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+
 
         # -----------------------------
         # Health endpoint

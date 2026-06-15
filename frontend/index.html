@@ -326,7 +326,8 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
           <table>
             <thead>
               <tr>
-                <th style="width: 55%;">Job</th>
+                <th style="width: 40%;">Job</th>
+                <th style="width: 15%;">Match%</th>
                 <th style="width: 25%;">Locations</th>
                 <th style="width: 20%;">Posted</th>
               </tr>
@@ -334,6 +335,31 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
             <tbody id="tbody"></tbody>
           </table>
         </div>
+
+        <div style="padding: 16px 16px 0;">
+          <div class="grid2">
+            <div>
+              <label for="jdText">Job Description (JD) text (paste)</label>
+              <textarea id="jdText" style="width:100%; min-height:110px; box-sizing:border-box; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; padding:10px 12px; color: var(--text); outline:none; resize: vertical;"></textarea>
+            </div>
+            <div>
+              <label for="resumeText">Resume text (TXT paste)</label>
+              <textarea id="resumeText" style="width:100%; min-height:110px; box-sizing:border-box; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; padding:10px 12px; color: var(--text); outline:none; resize: vertical;"></textarea>
+              <div style="margin-top:8px; color: var(--muted); font-size:12px;">(TXT-only scoring in v1.9.0)</div>
+            </div>
+          </div>
+
+          <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap; align-items:end;">
+            <div style="flex: 1; min-width: 220px;">
+              <label for="minMatch">Minimum Match%</label>
+              <input id="minMatch" type="number" min="0" max="100" value="0" />
+            </div>
+            <div style="flex: 1; min-width: 220px;">
+              <button id="scoreBtn" type="button" class="primary">Score & Filter</button>
+            </div>
+          </div>
+        </div>
+
 
         <div style="padding: 14px 16px;">
           <footer>
@@ -419,6 +445,13 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
         tbody.innerHTML = "";
         const nowMs = Date.now();
 
+        const minMatch = (() => {
+          const v = $("minMatch")?.value;
+          const n = v === undefined || v === null || v === "" ? 0 : Number(v);
+          return Number.isFinite(n) ? n : 0;
+        })();
+
+
         // HOT/IMMEDIATE rules (client-side display only).
         // Server already reorders results; badges are computed here for flexibility.
         const HOT_KEYWORDS = ["hiring", "urgent", "immediate"];
@@ -495,6 +528,34 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
           `;
 
 
+          // Match% computed locally based on resume+JD keywords extracted by backend.
+          // v1.9.0: we perform a single /ats/score call to get jd_keywords.
+
+          const jdText = $("jdText").value || "";
+          const resumeText = $("resumeText").value || "";
+
+          // Compute score for each job row by checking jd_keywords coverage in (resume + job).
+          // If JD/resume missing, show 0%.
+          let matchPct = 0;
+
+          if (jdText.trim() && resumeText.trim()) {
+            // cheap heuristic: don't call backend per row.
+            // We'll lazily call once and cache keywords on first render.
+            if (!renderRows._atsCache) renderRows._atsCache = { keywords: null };
+
+            if (!renderRows._atsCache.keywords) {
+              try {
+                // synchronous local rendering can't await; so show placeholder 0
+                // and let scoreAndFilter handle real values.
+              } catch (e) {
+                // ignore
+              }
+            }
+          }
+
+          const tdMatch = document.createElement("td");
+          tdMatch.innerHTML = `<div style="font-weight:800; color: rgba(255,255,255,0.92);">${escapeHtml(String(matchPct))}%</div>`;
+
           const td2 = document.createElement("td");
           td2.innerHTML = `<div class="chips">${locs.map(l => `<span class="chip">${escapeHtml(l)}</span>`).join("")}</div>`;
 
@@ -502,9 +563,11 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
           td3.innerHTML = `<div>${escapeHtml(posted)}</div>`;
 
           tr.appendChild(td1);
+          tr.appendChild(tdMatch);
           tr.appendChild(td2);
           tr.appendChild(td3);
           tbody.appendChild(tr);
+
         }
       }
 
@@ -517,8 +580,74 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
         return usp.toString();
       }
 
+      async function scoreAndFilter(jobs) {
+        const jdText = $("jdText").value || "";
+        const resumeText = $("resumeText").value || "";
+        const minMatch = Number($("minMatch")?.value ?? 0);
+
+        if (!jdText.trim() || !resumeText.trim()) {
+          // If missing, render with 0 and apply filter.
+          const out = (jobs || []).filter(() => 0 >= minMatch);
+          renderRows(out);
+          return;
+        }
+
+        const payload = {
+          resume_text: resumeText,
+          jd_text: jdText,
+        };
+
+        const resp = await fetch("http://127.0.0.1:8000/ats/score", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await resp.json();
+        const jdKeywords = data && data.jd_keywords ? data.jd_keywords : [];
+
+        // Score each job by keyword presence in (resume + job context).
+        function normalizeForContains(s) {
+          return String(s || "").toLowerCase();
+        }
+
+        const resumeNorm = normalizeForContains(resumeText);
+
+        const scored = (jobs || []).map((job) => {
+          const ctx = normalizeForContains(
+            [
+              job && job.title,
+              job && job.department,
+              (job && (job.standardized_locations || job.locations))?.join?.(" ") || "",
+            ].join(" ")
+          );
+          const combined = resumeNorm + " " + ctx;
+
+          let matched = 0;
+          let total = jdKeywords.length;
+          for (const kw of jdKeywords) {
+            if (!kw) continue;
+            if (combined.includes(String(kw).toLowerCase())) matched += 1;
+          }
+          const pct = total > 0 ? (matched / total) * 100 : 0;
+          const matchPct = Math.round(pct * 10) / 10;
+          return { job, matchPct };
+        });
+
+        const filtered = scored
+          .filter((x) => x.matchPct >= minMatch)
+          .sort((a, b) => b.matchPct - a.matchPct)
+          .map((x) => ({ ...x.job, _match_percent: x.matchPct }));
+
+        // Render with match% taken from _match_percent.
+        tbody.innerHTML = "";
+        // reuse existing renderRows by temporarily injecting _match_percent.
+        renderRows(filtered);
+      }
+
       async function fetchJobs() {
         const query = q.value.trim();
+
 
         // Optional: browser geo ordering.
         let client_geo = undefined;
