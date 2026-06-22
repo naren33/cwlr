@@ -326,11 +326,16 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
           <table>
             <thead>
               <tr>
-                <th style="width: 40%;">Job</th>
-                <th style="width: 15%;">Match%</th>
-                <th style="width: 25%;">Locations</th>
-                <th style="width: 20%;">Posted</th>
+                <th style="width: 28%;">Job Title</th>
+                <th style="width: 18%;">Company</th>
+                <th style="width: 16%;">Location</th>
+                <th style="width: 12%;">ATS Score</th>
+                <th style="width: 10%;">Skill Match</th>
+                <th style="width: 10%;">Experience Match</th>
+                <th style="width: 26%;">Summary</th>
+                <th style="width: 10%;">Apply</th>
               </tr>
+
             </thead>
             <tbody id="tbody"></tbody>
           </table>
@@ -338,16 +343,13 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
 
         <div style="padding: 16px 16px 0;">
           <div class="grid2">
+            <div></div>
             <div>
-              <label for="jdText">Job Description (JD) text (paste)</label>
-              <textarea id="jdText" style="width:100%; min-height:110px; box-sizing:border-box; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; padding:10px 12px; color: var(--text); outline:none; resize: vertical;"></textarea>
-            </div>
-            <div>
-              <label for="resumeText">Resume text (TXT paste)</label>
-              <textarea id="resumeText" style="width:100%; min-height:110px; box-sizing:border-box; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; padding:10px 12px; color: var(--text); outline:none; resize: vertical;"></textarea>
-              <div style="margin-top:8px; color: var(--muted); font-size:12px;">(TXT-only scoring in v1.9.0)</div>
+              <label for="resumeFile">Upload Resume (PDF/TXT)</label>
+              <input id="resumeFile" type="file" accept=".pdf,.txt" style="width:100%; box-sizing:border-box; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; padding:10px 12px; color: var(--text); outline:none;" />
             </div>
           </div>
+
 
           <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap; align-items:end;">
             <div style="flex: 1; min-width: 220px;">
@@ -357,7 +359,12 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
             <div style="flex: 1; min-width: 220px;">
               <button id="scoreBtn" type="button" class="primary">Score & Filter</button>
             </div>
+            <div style="flex: 0;">
+              <button id="aiInsightsBtn" type="button" disabled>AI Insights</button>
+            </div>
           </div>
+
+
         </div>
 
 
@@ -383,8 +390,11 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
 
       const allowHtmlFallbackHidden = $("allow_html_fallback");
 
+      const resumeFileEl = $("resumeFile");
+
       const fallbackYes = $("fallbackYes");
       const fallbackNo = $("fallbackNo");
+
 
       const tbody = $("tbody");
       const statusEl = $("status");
@@ -468,107 +478,42 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
         const activeDaysFilter = daysFilterEl ? (daysFilterEl.value ? Number(daysFilterEl.value) : null) : null;
 
         for (const job of results) {
-          const title = job.title || "Untitled";
-
-          const dept = job.department || "";
-          const locs = (job.standardized_locations && job.standardized_locations.length)
-            ? job.standardized_locations
-            : (job.locations || []);
-
-          const posted = formatPosted(job.posted_date, job.posted_ts);
-          const jobUrl = job.job_url || "";
-          const tag = job.source || "—";
+          const title = job.job_title || job.title || "Untitled";
+          const company = job.company || job.department || "";
+          const locs = job.location ? [job.location] : (job.standardized_locations || job.locations || []);
+          const jobUrl = job.apply_link || job.job_url || "";
 
           const tr = document.createElement("tr");
 
           const td1 = document.createElement("td");
-
-          const postedTs = job.posted_ts;
-          const isNew =
-            typeof postedTs === "number" &&
-            !Number.isNaN(postedTs) &&
-            postedTs * 1000 >= (nowMs - 7 * 24 * 60 * 60 * 1000);
-
-          const newBadgeHtml = isNew
-            ? `<span class="tag" style="border-color: rgba(79,140,255,0.75); background: rgba(79,140,255,0.18); color: rgba(255,255,255,0.95);">NEW</span>`
-            : "";
-
-          const titleLower = String(title || "").toLowerCase();
-          const deptLower = String(dept || "").toLowerCase();
-          const hasHotKeyword = HOT_KEYWORDS.some(k => titleLower.includes(k) || deptLower.includes(k));
-
-          let hotBadgeHtml = "";
-          if (typeof postedTs === "number" && !Number.isNaN(postedTs) && hasHotKeyword) {
-            const hotMs = HOT_DAYS * 24 * 60 * 60 * 1000;
-            if (postedTs * 1000 >= (nowMs - hotMs)) {
-              // Prefer IMMEDIATE if that keyword is present.
-              const label = titleLower.includes("immediate") || deptLower.includes("immediate") ? "IMMEDIATE" : "HOT";
-              hotBadgeHtml = `<span class="tag" style="border-color: rgba(255,140,79,0.75); background: rgba(255,140,79,0.18); color: rgba(255,255,255,0.95);">${label}</span>`;
-            }
-          }
-
-
-          const activeFilterHtml =
-            activeDaysFilter && activeDaysFilter > 0
-              ? `<span class="tag">${escapeHtml(String(activeDaysFilter))}d</span>`
-              : "";
-
-          td1.innerHTML = `
-            <div class="row-title">
-              <span class="tag">${escapeHtml(tag)}</span>
-              ${newBadgeHtml}
-              ${hotBadgeHtml}
-              ${activeFilterHtml}
-
-              <div>
-                ${jobUrl ? `<a href="${escapeHtml(jobUrl)}" target="_blank" rel="noreferrer">${escapeHtml(title)}</a>` : `${escapeHtml(title)}`}
-                ${dept ? `<div class="muted" style="margin-top:4px; font-size:12px;">${escapeHtml(dept)}</div>` : ""}
-              </div>
-            </div>
-          `;
-
-
-          // Match% computed locally based on resume+JD keywords extracted by backend.
-          // v1.9.0: we perform a single /ats/score call to get jd_keywords.
-
-          const jdText = $("jdText").value || "";
-          const resumeText = $("resumeText").value || "";
-
-          // Compute score for each job row by checking jd_keywords coverage in (resume + job).
-          // If JD/resume missing, show 0%.
-          let matchPct = 0;
-
-          if (jdText.trim() && resumeText.trim()) {
-            // cheap heuristic: don't call backend per row.
-            // We'll lazily call once and cache keywords on first render.
-            if (!renderRows._atsCache) renderRows._atsCache = { keywords: null };
-
-            if (!renderRows._atsCache.keywords) {
-              try {
-                // synchronous local rendering can't await; so show placeholder 0
-                // and let scoreAndFilter handle real values.
-              } catch (e) {
-                // ignore
-              }
-            }
-          }
-
-          const tdMatch = document.createElement("td");
-          tdMatch.innerHTML = `<div style="font-weight:800; color: rgba(255,255,255,0.92);">${escapeHtml(String(matchPct))}%</div>`;
-
           const td2 = document.createElement("td");
-          td2.innerHTML = `<div class="chips">${locs.map(l => `<span class="chip">${escapeHtml(l)}</span>`).join("")}</div>`;
-
           const td3 = document.createElement("td");
-          td3.innerHTML = `<div>${escapeHtml(posted)}</div>`;
+          const td4 = document.createElement("td");
+          const td5 = document.createElement("td");
+          const td6 = document.createElement("td");
+          const td7 = document.createElement("td");
+          const td8 = document.createElement("td");
+
+          td1.innerHTML = `${jobUrl ? `<a href="${escapeHtml(jobUrl)}" target="_blank" rel="noreferrer">${escapeHtml(title)}</a>` : `${escapeHtml(title)}`}`;
+          td2.textContent = company || "—";
+          td3.innerHTML = `<div class="chips">${(locs || []).map(l => `<span class="chip">${escapeHtml(l)}</span>`).join("")}</div>`;
+          td4.innerHTML = `<div style="font-weight:800; color: rgba(255,255,255,0.92);">${escapeHtml(String(job.ats_score ?? 0))}</div>`;
+          td5.innerHTML = `<div>${escapeHtml(String(job.skill_match ?? 0))}</div>`;
+          td6.innerHTML = `<div>${escapeHtml(String(job.experience_match ?? 0))}</div>`;
+          td7.textContent = job.summary || "—";
+          td8.innerHTML = jobUrl ? `<a href="${escapeHtml(jobUrl)}" target="_blank" rel="noreferrer">Apply</a>` : "—";
 
           tr.appendChild(td1);
-          tr.appendChild(tdMatch);
           tr.appendChild(td2);
           tr.appendChild(td3);
+          tr.appendChild(td4);
+          tr.appendChild(td5);
+          tr.appendChild(td6);
+          tr.appendChild(td7);
+          tr.appendChild(td8);
           tbody.appendChild(tr);
-
         }
+
       }
 
       function buildQueryString(params) {
@@ -580,70 +525,43 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
         return usp.toString();
       }
 
-      async function scoreAndFilter(jobs) {
-        const jdText = $("jdText").value || "";
-        const resumeText = $("resumeText").value || "";
+      async function scoreAndFilter() {
         const minMatch = Number($("minMatch")?.value ?? 0);
 
-        if (!jdText.trim() || !resumeText.trim()) {
-          // If missing, render with 0 and apply filter.
-          const out = (jobs || []).filter(() => 0 >= minMatch);
-          renderRows(out);
+        const selectedFile = resumeFileEl && resumeFileEl.files && resumeFileEl.files.length
+          ? resumeFileEl.files[0]
+          : null;
+
+        if (!selectedFile) {
+          alert("Please upload a resume");
           return;
         }
 
-        const payload = {
-          resume_text: resumeText,
-          jd_text: jdText,
-        };
+        const form = new FormData();
+        form.append("resume_file", selectedFile);
 
-        const resp = await fetch("http://127.0.0.1:8000/ats/score", {
+        const resp = await fetch("http://127.0.0.1:8000/ats/match_resume", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body: form,
         });
 
-        const data = await resp.json();
-        const jdKeywords = data && data.jd_keywords ? data.jd_keywords : [];
-
-        // Score each job by keyword presence in (resume + job context).
-        function normalizeForContains(s) {
-          return String(s || "").toLowerCase();
+        if (!resp.ok) {
+          const txt = await resp.text();
+          throw new Error(txt || `HTTP ${resp.status}`);
         }
 
-        const resumeNorm = normalizeForContains(resumeText);
+        const data = await resp.json();
+        const matches = data && data.matches ? data.matches : (data || []);
 
-        const scored = (jobs || []).map((job) => {
-          const ctx = normalizeForContains(
-            [
-              job && job.title,
-              job && job.department,
-              (job && (job.standardized_locations || job.locations))?.join?.(" ") || "",
-            ].join(" ")
-          );
-          const combined = resumeNorm + " " + ctx;
-
-          let matched = 0;
-          let total = jdKeywords.length;
-          for (const kw of jdKeywords) {
-            if (!kw) continue;
-            if (combined.includes(String(kw).toLowerCase())) matched += 1;
-          }
-          const pct = total > 0 ? (matched / total) * 100 : 0;
-          const matchPct = Math.round(pct * 10) / 10;
-          return { job, matchPct };
-        });
-
-        const filtered = scored
-          .filter((x) => x.matchPct >= minMatch)
-          .sort((a, b) => b.matchPct - a.matchPct)
-          .map((x) => ({ ...x.job, _match_percent: x.matchPct }));
-
-        // Render with match% taken from _match_percent.
-        tbody.innerHTML = "";
-        // reuse existing renderRows by temporarily injecting _match_percent.
+        // Safety filter on client as well.
+        const filtered = (matches || []).filter(m => Number(m.ats_score ?? 0) >= minMatch);
         renderRows(filtered);
+
+        if ($("aiInsightsBtn")) {
+          $("aiInsightsBtn").disabled = false;
+        }
       }
+
 
       async function fetchJobs() {
         const query = q.value.trim();
@@ -759,6 +677,8 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
 
       async function init() {
         fetchBtn.addEventListener("click", fetchJobs);
+        $("scoreBtn").addEventListener("click", scoreAndFilter);
+
         clearBtn.addEventListener("click", () => {
           q.value = "";
           locationEl.value = "";

@@ -242,3 +242,101 @@ def score_text_to_keywords(text: str, jd_keywords: Sequence[str]) -> MatchResult
     pct = float(f"{pct:.1f}")
     return MatchResult(match_percent=pct, matched_keywords=matched, missing_keywords=missing)
 
+
+def score_resume_against_jobs(*, resume_text: str, jobs: Iterable[dict]) -> List[dict]:
+    """Phase 1 scorer.
+
+    Architecture goal (Phase 1): Resume-only matching against ALL fetched jobs.
+
+    For now we reuse the existing keyword-coverage logic by extracting keywords from each job's
+    title/department/raw description (best available text), then scoring keyword presence in the
+    resume text.
+
+    Returns per-job objects compatible with the Phase-1 frontend table.
+    """
+
+    resume_text = resume_text or ""
+    resume_text_norm = _normalize(resume_text).lower()
+
+    def _job_text(job: dict) -> str:
+        parts: List[str] = []
+        for key in ("description", "summary", "raw_text", "title", "department", "work_location_option"):
+            v = job.get(key)
+            if isinstance(v, str) and v.strip():
+                parts.append(v)
+        raw = job.get("raw") or job.get("raw_json")
+        if isinstance(raw, dict):
+            for k in ("description", "jobDescription", "about", "summary"):
+                v = raw.get(k)
+                if isinstance(v, str) and v.strip():
+                    parts.append(v)
+        if isinstance(raw, str) and raw.strip():
+            parts.append(raw)
+        return "\n".join(parts)
+
+    scored: List[dict] = []
+
+    for job in jobs or []:
+        job_text = _job_text(job)
+        jd_keywords = extract_keywords(job_text)
+        matched = []
+        missing = []
+
+        for kw in jd_keywords:
+            if not kw:
+                continue
+            if kw.lower() in resume_text_norm:
+                matched.append(kw)
+            else:
+                missing.append(kw)
+
+        pct = _coverage_score(len(matched), len(jd_keywords))
+        pct = float(f"{pct:.1f}")
+
+        # Phase 1 mapping: keep a single keyword-based score and fan it out.
+        skill_match = pct
+        experience_match = pct
+
+        job_title = job.get("title") or job.get("job_title") or "Untitled"
+        company = job.get("department") or job.get("company") or ""
+        location = None
+        if job.get("location"):
+            location = job.get("location")
+        elif job.get("standardized_locations"):
+            locs = job.get("standardized_locations")
+            if isinstance(locs, list) and locs:
+                location = locs[0]
+        elif job.get("locations"):
+            locs = job.get("locations")
+            if isinstance(locs, list) and locs:
+                location = locs[0]
+        if not location:
+            location = job.get("work_location_option") or ""
+
+        apply_link = job.get("job_url") or job.get("apply_link") or ""
+
+        summary = (
+            "Strong match" if pct >= 70 else "Moderate match" if pct >= 40 else "Weak match"
+        )
+        if matched:
+            summary += f" in {', '.join(matched[:5])}."
+        else:
+            summary += "."
+
+        scored.append(
+            {
+                "job_title": job_title,
+                "company": company,
+                "location": location,
+                "ats_score": pct,
+                "skill_match": skill_match,
+                "experience_match": experience_match,
+                "summary": summary,
+                "apply_link": apply_link,
+            }
+        )
+
+    scored.sort(key=lambda x: float(x.get("ats_score", 0)), reverse=True)
+    return scored
+
+

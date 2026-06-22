@@ -1,8 +1,28 @@
-- [ ] Create branch feature/empty-query-handling
-- [ ] Update backend/server.py to accept empty/whitespace query and treat it as None/no query filter
-- [ ] Update backend/acquisition.py (_build_search_params) so query="" does not get sent as an empty string filter (send no query param or treat as None)
-- [ ] Update frontend/index.html to remove the client-side validation that blocks empty query (or only block truly null/undefined cases)
-- [ ] Sanity test: start server, call /qualcomm?location=India with no query (or query=) and confirm results returned
-- [ ] Run a second test: empty query + blank location returns all jobs globally
-- [ ] Commit with message `fix: allow empty search query to fetch jobs by location`
+# TODO - Phase 1 ATS Upload Only + AI Insights (Rule-based)
+
+## Frontend
+- [ ] Remove JD textbox and resume textbox paste UI (if still present)
+- [ ] Add/ensure `#aiInsightsBtn` exists and is disabled until ATS results are ready
+- [ ] Ensure Score & Filter triggers only `POST /ats/match_resume` using multipart `resume_file`
+
+## Backend
+- [ ] Ensure `POST /ats/match_resume` filters `ats_score >= 60` and returns `matches` in new format
+- [ ] Add `POST /ai_insights` endpoint (JSON input: `{resume_text, job_id}`) with rule-based fallback
+
+## Storage
+- [ ] Add helper to fetch a single job by id for `ai_insights`
+
+## ATS scoring
+- [ ] Ensure `backend/ats_scoring.py` Phase 1 scorer outputs components + summary consistent with new table
+
+## New file
+- [ ] Create `backend/ai_insights.py` implementing rule-based insights fallback
+
+## Testing
+- [ ] Restart server
+- [ ] `GET /health`
+- [ ] `GET /qualcomm`
+- [ ] `POST /ats/match_resume` with multipart resume
+- [ ] `POST /ai_insights` with JSON payload
+
 
