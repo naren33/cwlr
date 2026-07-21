@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>TSST Job Hunter</title>
+    <title>TSST Job Hunter</title>
     <style>
       :root {
         --bg: #0b1220;
@@ -14,7 +14,6 @@
         --accent: #4f8cff;
         --border: rgba(255, 255, 255, 0.14);
       }
-      
 
       body {
         margin: 0;
@@ -129,7 +128,11 @@
       }
 
       button.primary {
-        background: linear-gradient(135deg, rgba(79, 140, 255, 0.95), rgba(79, 140, 255, 0.55));
+        background: linear-gradient(
+          135deg,
+          rgba(79, 140, 255, 0.95),
+          rgba(79, 140, 255, 0.55)
+        );
         border: 1px solid rgba(79, 140, 255, 0.6);
       }
 
@@ -177,7 +180,8 @@
         border-collapse: collapse;
       }
 
-      th, td {
+      th,
+      td {
         padding: 12px 16px;
         border-top: 1px solid rgba(255, 255, 255, 0.08);
         text-align: left;
@@ -201,24 +205,20 @@
         text-decoration: underline;
       }
 
-      .muted { color: var(--muted); }
-      .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+      .muted {
+        color: var(--muted);
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
       .chip {
         font-size: 12px;
-        color: rgba(255,255,255,0.85);
-        border: 1px solid rgba(255,255,255,0.14);
-        background: rgba(255,255,255,0.05);
+        color: rgba(255, 255, 255, 0.85);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.05);
         padding: 6px 10px;
-        border-radius: 999px;
-      }
-
-      .row-title { display: flex; gap: 12px; align-items: baseline; }
-      .row-title .tag {
-        font-size: 11px;
-        color: rgba(255,255,255,0.75);
-        border: 1px solid rgba(255,255,255,0.14);
-        background: rgba(255,255,255,0.05);
-        padding: 3px 8px;
         border-radius: 999px;
       }
 
@@ -229,9 +229,15 @@
       }
 
       @media (max-width: 720px) {
-        .toolbar { grid-template-columns: 1fr; }
-        .actions { justify-content: stretch; }
-        .actions button { width: 100%; }
+        .toolbar {
+          grid-template-columns: 1fr;
+        }
+        .actions {
+          justify-content: stretch;
+        }
+        .actions button {
+          width: 100%;
+        }
       }
     </style>
   </head>
@@ -242,12 +248,16 @@
           <h1>TSST Job Hunter</h1>
 
           <div class="subtitle">
-Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">server.py</span>.
+            Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">server.py</span>.
             Click “Fetch” to query jobs.
-
-
           </div>
         </div>
+
+        <a
+          href="/frontend/scheduler.html"
+          style="white-space:nowrap; background:#6c757d; color:#fff; text-decoration:none; padding:0.6rem 1rem; border-radius:6px; font-weight:700; margin-top: 2px;"
+          >Scheduler</a
+        >
       </div>
 
       <div class="card">
@@ -273,6 +283,20 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
           <div>
             <label for="max_results">Max results</label>
             <input id="max_results" type="number" min="1" value="20" />
+          </div>
+
+          <div>
+            <label for="pid">Qualcomm PID (optional)</label>
+            <input id="pid" type="text" placeholder="446714961100" />
+          </div>
+
+          <div>
+            <label for="sort_by">Sort by</label>
+            <select id="sort_by">
+              <option value="">Default</option>
+              <option value="timestamp">timestamp</option>
+              <option value="relevance">relevance</option>
+            </select>
           </div>
 
           <div>
@@ -306,7 +330,6 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
               </div>
             </div>
           </div>
-
         </div>
 
         <div class="actions">
@@ -314,13 +337,14 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
           <button id="clearBtn" type="button">Clear</button>
         </div>
 
-          <div id="status" class="status">Ready.</div>
+        <div id="status" class="status">Ready.</div>
 
-          <div style="padding: 0 16px 12px; color: var(--muted); font-size: 13px; display:flex; gap:12px; flex-wrap:wrap;">
-            Total Jobs: <span id="jobsBadge" style="color: rgba(255,255,255,0.9); font-weight: 800;">0</span>
-            Total Locations: <span id="locationBadge" style="color: rgba(255,255,255,0.9); font-weight: 800;">0</span>
-          </div>
-
+        <div
+          style="padding: 0 16px 12px; color: var(--muted); font-size: 13px; display:flex; gap:12px; flex-wrap:wrap;"
+        >
+          Total Jobs: <span id="jobsBadge" style="color: rgba(255,255,255,0.9); font-weight: 800;">0</span>
+          Total Locations: <span id="locationBadge" style="color: rgba(255,255,255,0.9); font-weight: 800;">0</span>
+        </div>
 
         <div style="overflow:auto;">
           <table>
@@ -335,7 +359,6 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
                 <th style="width: 26%;">Summary</th>
                 <th style="width: 10%;">Apply</th>
               </tr>
-
             </thead>
             <tbody id="tbody"></tbody>
           </table>
@@ -346,10 +369,23 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
             <div></div>
             <div>
               <label for="resumeFile">Upload Resume (PDF/TXT)</label>
-              <input id="resumeFile" type="file" accept=".pdf,.txt" style="width:100%; box-sizing:border-box; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; padding:10px 12px; color: var(--text); outline:none;" />
+              <input
+                id="resumeFile"
+                type="file"
+                accept=".pdf,.txt"
+                style="
+                  width: 100%;
+                  box-sizing: border-box;
+                  background: rgba(255, 255, 255, 0.06);
+                  border: 1px solid rgba(255, 255, 255, 0.14);
+                  border-radius: 10px;
+                  padding: 10px 12px;
+                  color: var(--text);
+                  outline: none;
+                "
+              />
             </div>
           </div>
-
 
           <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap; align-items:end;">
             <div style="flex: 1; min-width: 220px;">
@@ -362,11 +398,11 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
             <div style="flex: 0;">
               <button id="aiInsightsBtn" type="button" disabled>AI Insights</button>
             </div>
+            <div style="flex: 0;">
+              <button id="improveSummaryBtn" type="button" class="primary">Improvement Summary</button>
+            </div>
           </div>
-
-
         </div>
-
 
         <div style="padding: 14px 16px;">
           <footer>
@@ -377,31 +413,25 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
     </div>
 
     <script>
-      // Use relative URL so the GUI works regardless of the host/port it is opened from.
-      const q = $("query");
+      const $ = (id) => document.getElementById(id);
 
+      const q = $("query");
       const locationEl = $("location");
       const maxResultsEl = $("max_results");
       const localeEl = $("locale");
       const startDateEl = $("start_date");
       const endDateEl = $("end_date");
-
       const daysFilterEl = $("days_filter");
-
       const allowHtmlFallbackHidden = $("allow_html_fallback");
-
       const resumeFileEl = $("resumeFile");
-
       const fallbackYes = $("fallbackYes");
       const fallbackNo = $("fallbackNo");
-
 
       const tbody = $("tbody");
       const statusEl = $("status");
       const fetchBtn = $("fetchBtn");
       const clearBtn = $("clearBtn");
 
-      // Badges
       const jobsBadgeEl = $("jobsBadge");
       const locationBadgeEl = $("locationBadge");
 
@@ -410,63 +440,42 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
         if (locationBadgeEl) locationBadgeEl.textContent = String(totalLocations ?? 0);
       }
 
-
-
-
-
-      function $(id) {
-        return document.getElementById(id);
-      }
-
       function setStatus(msg) {
         statusEl.textContent = msg;
       }
 
       function setFallback(enabled) {
+        if (!allowHtmlFallbackHidden || !fallbackYes || !fallbackNo) return;
+
         allowHtmlFallbackHidden.value = enabled ? "true" : "false";
         fallbackYes.setAttribute("aria-pressed", String(enabled));
         fallbackNo.setAttribute("aria-pressed", String(!enabled));
+
         fallbackYes.style.background = enabled
           ? "linear-gradient(135deg, rgba(79, 140, 255, 0.9), rgba(79, 140, 255, 0.55))"
           : "rgba(255,255,255,0.05)";
-        fallbackYes.style.borderColor = enabled ? "rgba(79, 140, 255, 0.55)" : "rgba(255,255,255,0.12)";
+        fallbackYes.style.borderColor = enabled
+          ? "rgba(79, 140, 255, 0.55)"
+          : "rgba(255,255,255,0.12)";
       }
 
-      setFallback(true);
-      fallbackYes.addEventListener("click", () => setFallback(true));
-      fallbackNo.addEventListener("click", () => setFallback(false));
+      if (fallbackYes && fallbackNo && allowHtmlFallbackHidden) {
+        setFallback(true);
+        fallbackYes.addEventListener("click", () => setFallback(true));
+        fallbackNo.addEventListener("click", () => setFallback(false));
+      }
 
       function escapeHtml(s) {
         return String(s)
           .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;")
-          .replaceAll('"', "&quot;")
+          .replaceAll("<", "<")
+          .replaceAll(">", ">")
+          .replaceAll('"', "")
           .replaceAll("'", "&#039;");
-      }
-
-      function formatPosted(posted_date, posted_ts) {
-        if (posted_date) return posted_date;
-        if (posted_ts) return new Date(posted_ts * 1000).toISOString();
-        return "—";
       }
 
       function renderRows(results) {
         tbody.innerHTML = "";
-        const nowMs = Date.now();
-
-        const minMatch = (() => {
-          const v = $("minMatch")?.value;
-          const n = v === undefined || v === null || v === "" ? 0 : Number(v);
-          return Number.isFinite(n) ? n : 0;
-        })();
-
-
-        // HOT/IMMEDIATE rules (client-side display only).
-        // Server already reorders results; badges are computed here for flexibility.
-        const HOT_KEYWORDS = ["hiring", "urgent", "immediate"];
-        const HOT_DAYS = 3;
-
 
         if (!results || results.length === 0) {
           const tr = document.createElement("tr");
@@ -475,12 +484,12 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
           return;
         }
 
-        const activeDaysFilter = daysFilterEl ? (daysFilterEl.value ? Number(daysFilterEl.value) : null) : null;
-
         for (const job of results) {
           const title = job.job_title || job.title || "Untitled";
           const company = job.company || job.department || "";
-          const locs = job.location ? [job.location] : (job.standardized_locations || job.locations || []);
+          const locs = job.location
+            ? [job.location]
+            : job.standardized_locations || job.locations || [];
           const jobUrl = job.apply_link || job.job_url || "";
 
           const tr = document.createElement("tr");
@@ -494,14 +503,22 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
           const td7 = document.createElement("td");
           const td8 = document.createElement("td");
 
-          td1.innerHTML = `${jobUrl ? `<a href="${escapeHtml(jobUrl)}" target="_blank" rel="noreferrer">${escapeHtml(title)}</a>` : `${escapeHtml(title)}`}`;
+          td1.innerHTML = jobUrl
+            ? `<a href=\"${escapeHtml(jobUrl)}\" target=\"_blank\" rel=\"noreferrer\">${escapeHtml(title)}</a>`
+            : `${escapeHtml(title)}`;
           td2.textContent = company || "—";
-          td3.innerHTML = `<div class="chips">${(locs || []).map(l => `<span class="chip">${escapeHtml(l)}</span>`).join("")}</div>`;
-          td4.innerHTML = `<div style="font-weight:800; color: rgba(255,255,255,0.92);">${escapeHtml(String(job.ats_score ?? 0))}</div>`;
+          td3.innerHTML = `<div class=\"chips\">${(locs || [])
+            .map((l) => `<span class=\"chip\">${escapeHtml(l)}</span>`)
+            .join("")}</div>`;
+          td4.innerHTML = `<div style=\"font-weight:800; color: rgba(255,255,255,0.92);\">${escapeHtml(
+            String(job.ats_score ?? 0)
+          )}</div>`;
           td5.innerHTML = `<div>${escapeHtml(String(job.skill_match ?? 0))}</div>`;
           td6.innerHTML = `<div>${escapeHtml(String(job.experience_match ?? 0))}</div>`;
           td7.textContent = job.summary || "—";
-          td8.innerHTML = jobUrl ? `<a href="${escapeHtml(jobUrl)}" target="_blank" rel="noreferrer">Apply</a>` : "—";
+          td8.innerHTML = jobUrl
+            ? `<a href=\"${escapeHtml(jobUrl)}\" target=\"_blank\" rel=\"noreferrer\">Apply</a>`
+            : "—";
 
           tr.appendChild(td1);
           tr.appendChild(td2);
@@ -513,7 +530,6 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
           tr.appendChild(td8);
           tbody.appendChild(tr);
         }
-
       }
 
       function buildQueryString(params) {
@@ -528,9 +544,10 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
       async function scoreAndFilter() {
         const minMatch = Number($("minMatch")?.value ?? 0);
 
-        const selectedFile = resumeFileEl && resumeFileEl.files && resumeFileEl.files.length
-          ? resumeFileEl.files[0]
-          : null;
+        const selectedFile =
+          resumeFileEl && resumeFileEl.files && resumeFileEl.files.length
+            ? resumeFileEl.files[0]
+            : null;
 
         if (!selectedFile) {
           alert("Please upload a resume");
@@ -551,23 +568,73 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
         }
 
         const data = await resp.json();
-        const matches = data && data.matches ? data.matches : (data || []);
+        const matches = data && data.matches ? data.matches : data || [];
 
-        // Safety filter on client as well.
-        const filtered = (matches || []).filter(m => Number(m.ats_score ?? 0) >= minMatch);
+        const filtered = (matches || []).filter(
+          (m) => Number(m.ats_score ?? 0) >= minMatch
+        );
         renderRows(filtered);
 
-        if ($("aiInsightsBtn")) {
-          $("aiInsightsBtn").disabled = false;
-        }
+        const aiBtn = $("aiInsightsBtn");
+        if (aiBtn) aiBtn.disabled = false;
       }
 
+      async function getImprovementSummary() {
+        const selectedFile =
+          resumeFileEl && resumeFileEl.files && resumeFileEl.files.length
+            ? resumeFileEl.files[0]
+            : null;
+
+        if (!selectedFile) {
+          alert("Please upload a resume to get improvement suggestions.");
+          return;
+        }
+
+        const jobTitle = prompt("Enter the target job title or job identifier for improvement summary:", "Senior QA Automation Engineer");
+        if (!jobTitle) {
+          return;
+        }
+
+        const form = new FormData();
+        form.append("resume_file", selectedFile);
+        form.append("job_id", jobTitle);
+
+        const resp = await fetch("http://127.0.0.1:8000/ats/improvement_summary", {
+          method: "POST",
+          body: form,
+        });
+
+        if (!resp.ok) {
+          const txt = await resp.text();
+          throw new Error(txt || `HTTP ${resp.status}`);
+        }
+
+        const data = await resp.json();
+        const summaries = data && data.summaries ? data.summaries : [];
+
+        if (!summaries.length) {
+          alert("No improvement summary returned.");
+          return;
+        }
+
+        const summary = summaries[0];
+        const messageLines = [
+          `Job: ${summary.job_title}`,
+          `ATS Score: ${summary.ats_score}`,
+          "\nWhy Matched:",
+          ...summary.why_matched.map((line) => `- ${line}`),
+          "\nWhy Not Perfect:",
+          ...summary.why_not_perfect.map((line) => `- ${line}`),
+          "\nSuggestions:",
+          ...summary.improvement_suggestions.map((line) => `- ${line}`),
+        ];
+
+        alert(messageLines.join("\n"));
+      }
 
       async function fetchJobs() {
         const query = q.value.trim();
 
-
-        // Optional: browser geo ordering.
         let client_geo = undefined;
         try {
           if (navigator.geolocation) {
@@ -587,86 +654,144 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
             }
           }
         } catch (e) {
-          // ignore geo errors; sorting will fall back to posted_date desc
           client_geo = undefined;
         }
 
         const rawLocation = locationEl.value;
         const location = rawLocation ? rawLocation.trim() : "";
         const maxResults = maxResultsEl.value ? Number(maxResultsEl.value) : undefined;
+        const pid = $("pid")?.value.trim() || undefined;
+        const sort_by = $("sort_by")?.value || undefined;
         const locale = localeEl.value.trim() || undefined;
         const start_date = startDateEl.value || undefined;
         const end_date = endDateEl.value || undefined;
         const days_filter = daysFilterEl ? (daysFilterEl.value || undefined) : undefined;
-
-        const allow_html_fallback = allowHtmlFallbackHidden.value;
-
-        // Allow empty query: fetch jobs for the chosen location (or all locations if location is blank).
-        // Backend will treat empty/whitespace query as "no query filter".
-
+        const allow_html_fallback = allowHtmlFallbackHidden
+          ? allowHtmlFallbackHidden.value
+          : "true";
 
         fetchBtn.disabled = true;
         setStatus("Fetching…");
 
         try {
-          // If location is blank, do not send it to the backend.
           const qs = buildQueryString({
             query: query || undefined,
             location: location || undefined,
-
             client_geo,
+            pid,
+            sort_by,
             max_results: maxResults,
-
             locale,
             start_date,
             end_date,
             allow_html_fallback,
             days_filter,
-            // Match Qualcomm UI ordering when present.
             sort_mode: "none",
           });
 
+          // Note: backend returns immediately with 202. Results are available
+          // once the background batch completes.
+
 
           const url = `http://127.0.0.1:8000/qualcomm?${qs}`;
-
-          console.log("Calling URL:", url);
-
           const resp = await fetch(url);
 
-          console.log("Status:", resp.status);
-          console.log("Content-Type:", resp.headers.get("content-type"));
-
-          const contentType =
-              resp.headers.get("content-type") || "";
-
+          const contentType = resp.headers.get("content-type") || "";
           if (!contentType.includes("application/json")) {
-              const text = await resp.text();
-
-              throw new Error(
-                  `Expected JSON but received:\n${text.substring(0, 300)}`
-              );
+            const text = await resp.text();
+            throw new Error(`Expected JSON but received:\n${text.substring(0, 300)}`);
           }
 
-          const text = await resp.text();
-
-          console.log("RAW RESPONSE:");
-          console.log(text);
-
-          const data = JSON.parse(text);
+          const data = await resp.json();
 
           if (!resp.ok) {
             throw new Error(data && data.error ? data.error : `HTTP ${resp.status}`);
           }
 
-          renderRows(data.results);
-          // Badges from backend.
-          setBadges(data.total_results ?? 0, data.total_locations ?? 0);
-          const selectedDays = daysFilterEl && daysFilterEl.value ? Number(daysFilterEl.value) : null;
-          const filterText = selectedDays ? `Filter: Last ${selectedDays} Days` : "Filter: All Time";
-          setStatus(`Done. Total jobs: ${data.total_results ?? "—"} · ${filterText}`);
+          // Backend returns 202 and starts a background batch.
+          // Poll /batch_status until completed, then load /jobs.
+          if (data && data.batch_id) {
+            const batchId = data.batch_id;
 
+            const pollTimeoutMs = 1000 * 60 * 10; // 10 min
+            const pollIntervalMs = 1500;
+            const startTs = Date.now();
 
+            while (true) {
+              if (Date.now() - startTs > pollTimeoutMs) {
+                throw new Error("Timed out waiting for job fetch to complete.");
+              }
 
+              let statusData = null;
+              try {
+                const statusResp = await fetch(
+                  `http://127.0.0.1:8000/batch_status?id=${encodeURIComponent(batchId)}`
+                );
+
+                // tolerate non-JSON responses
+                const contentType = statusResp.headers.get("content-type") || "";
+                if (contentType.includes("application/json")) {
+                  statusData = await statusResp.json();
+                } else {
+                  statusData = { status: "running" };
+                }
+
+                if (!statusResp.ok && statusData && statusData.error) {
+                  throw new Error(statusData.error);
+                }
+              } catch (e) {
+                statusData = { status: "running" };
+              }
+
+              if (statusData && statusData.status === "completed") {
+                const jobsResp = await fetch("http://127.0.0.1:8000/jobs");
+                const jobsData = await jobsResp.json();
+
+                const results = jobsData.jobs || [];
+                renderRows(results);
+                setBadges(jobsData.total_jobs ?? results.length ?? 0, 0);
+
+                const selectedDays =
+                  daysFilterEl && daysFilterEl.value
+                    ? Number(daysFilterEl.value)
+                    : null;
+                const filterText = selectedDays
+                  ? `Filter: Last ${selectedDays} Days`
+                  : "Filter: All Time";
+                setStatus(
+                  `Done. Total jobs: ${
+                    jobsData.total_jobs ?? results.length ?? "—"
+                  } · ${filterText}`
+                );
+                break;
+              }
+
+              if (statusData && statusData.status === "failed") {
+                throw new Error(
+                  (statusData && statusData.error) ||
+                    "Background job fetch failed."
+                );
+              }
+
+              setStatus(`Fetching… ${statusData?.status || "running"}`);
+              await new Promise((r) => setTimeout(r, pollIntervalMs));
+            }
+          } else {
+            // Fallback if backend ever returns results directly.
+            renderRows(data.results);
+            setBadges(data.total_results ?? 0, data.total_locations ?? 0);
+
+            const selectedDays =
+              daysFilterEl && daysFilterEl.value
+                ? Number(daysFilterEl.value)
+                : null;
+            const filterText = selectedDays
+              ? `Filter: Last ${selectedDays} Days`
+              : "Filter: All Time";
+            setStatus(
+              `Done. Total jobs: ${data.total_results ?? "—"} · ${filterText}`
+            );
+          }
         } catch (e) {
           renderRows([]);
           setStatus(`Error: ${e.message}`);
@@ -675,9 +800,10 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
         }
       }
 
-      async function init() {
+      function init() {
         fetchBtn.addEventListener("click", fetchJobs);
         $("scoreBtn").addEventListener("click", scoreAndFilter);
+        $("improveSummaryBtn").addEventListener("click", getImprovementSummary);
 
         clearBtn.addEventListener("click", () => {
           q.value = "";
@@ -689,7 +815,6 @@ Uses <span class="muted">/qualcomm</span> endpoint from <span class="muted">serv
           setStatus("Cleared.");
           renderRows([]);
           setBadges(0, 0);
-
         });
 
         renderRows([]);

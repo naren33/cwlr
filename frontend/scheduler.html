@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Candidate Scheduler</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: #f0f2f5;
+      color: #1c1e21;
+      margin: 0;
+      padding: 2rem;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      color: #1a2533;
+      text-align: center;
+    }
+
+    .filters {
+      background: #fff;
+      padding: 1.5rem;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+      margin-bottom: 2rem;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .filters label {
+      font-weight: bold;
+    }
+
+    .filters input {
+      padding: 0.5rem;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+    }
+
+    .filters button {
+      background-color: #007bff;
+      color: white;
+      border: none;
+      padding: 0.6rem 1.2rem;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    #candidate-pipeline {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+      gap: 1.5rem;
+    }
+
+    .candidate-card {
+      background: #fff;
+      border-radius: 8px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+      border-top: 5px solid #28a745;
+      overflow: hidden;
+    }
+
+    .candidate-header {
+      padding: 1rem 1.5rem;
+      border-bottom: 1px solid #eee;
+    }
+
+    .candidate-header h3 {
+      margin: 0;
+      font-size: 1.2rem;
+    }
+
+    .candidate-header .ats-score {
+      font-size: 1.5rem;
+      font-weight: bold;
+      color: #28a745;
+      float: right;
+    }
+
+    .candidate-body {
+      padding: 1.5rem;
+      font-size: 0.9rem;
+    }
+
+    .candidate-body p {
+      margin: 0 0 0.8rem 0;
+    }
+
+    .candidate-body strong {
+      color: #495057;
+    }
+
+    .missing-info {
+      color: #dc3545;
+      font-weight: bold;
+    }
+
+    .matched-job {
+      background-color: #e7f3ff;
+      padding: 0.8rem;
+      border-radius: 6px;
+      margin-top: 1rem;
+    }
+
+    .actions {
+      padding: 1rem 1.5rem;
+      background-color: #f8f9fa;
+      text-align: right;
+    }
+
+    .actions button {
+      background-color: #6c757d;
+      font-size: 0.8rem;
+      padding: 0.4rem 0.8rem;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h1>Candidate Scheduler</h1>
+    <div class="filters">
+      <label for="ats-cutoff">ATS Score Cutoff:</label>
+      <input type="number" id="ats-cutoff" value="70" min="0" max="100" />
+      <button id="load-candidates-btn">Load Pipeline</button>
+      <div id="status" style="margin-left: auto;"></div>
+    </div>
+    <div id="candidate-pipeline"></div>
+  </div>
+
+  <script>
+    const loadBtn = document.getElementById('load-candidates-btn');
+    const statusDiv = document.getElementById('status');
+    const pipelineDiv = document.getElementById('candidate-pipeline');
+    const atsCutoffInput = document.getElementById('ats-cutoff');
+
+    loadBtn.addEventListener('click', loadCandidates);
+
+    async function loadCandidates() {
+      loadBtn.disabled = true;
+      statusDiv.textContent = 'Loading candidates...';
+      pipelineDiv.innerHTML = '';
+
+      const atsCutoff = atsCutoffInput.value || 70;
+
+      try {
+        const response = await fetch(`http://127.0.0.1:8000/scheduler?ats_cutoff=${atsCutoff}&limit=100`);
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || 'Failed to load candidates.');
+        }
+
+        statusDiv.textContent = `Loaded ${data.candidates.length} candidates (cutoff: ${data.ats_cutoff}).`;
+        renderCandidates(data.candidates);
+      } catch (error) {
+        statusDiv.textContent = `Error: ${error.message}`;
+      } finally {
+        loadBtn.disabled = false;
+      }
+    }
+
+    function renderCandidates(candidates) {
+      if (!candidates || candidates.length === 0) {
+        pipelineDiv.innerHTML = '<p>No candidates found above the specified ATS cutoff.</p>';
+        return;
+      }
+
+      candidates.forEach(candidate => {
+        const profile = JSON.parse(candidate.profile_json || '{}');
+
+        const missingInfo = [];
+        if (!profile.notice_period) missingInfo.push('Notice Period');
+        if (!profile.availability) missingInfo.push('Interview availability/date');
+        if (!profile.ctc) missingInfo.push('Current CTC');
+        if (!profile.expected_ctc) missingInfo.push('Expected CTC');
+        if (!profile.primary_skill) missingInfo.push('Primary skill');
+
+        const matchedTopJob = (candidate.matched_jobs && candidate.matched_jobs.length)
+          ? candidate.matched_jobs[0]
+          : { job_title: candidate.job_title, job_url: candidate.job_url };
+
+        const jobListHtml = (candidate.matched_jobs || []).slice(0, 5).map(j => {
+          const url = j.job_url || '#';
+          const title = j.job_title || 'Untitled';
+          const score = j.ats_score ?? 0;
+          return `
+            <div style="display:flex;justify-content:space-between;gap:10px;margin-top:6px;">
+              <a href="${url}" target="_blank" rel="noreferrer">${title}</a>
+              <span style="font-weight:600;color:#28a745;">${score}%</span>
+            </div>
+          `;
+        }).join('');
+
+        const card = document.createElement('div');
+        card.className = 'candidate-card';
+
+        card.innerHTML = `
+          <div class="candidate-header">
+            <span class="ats-score">${candidate.ats_score || 0}%</span>
+            <h3>${profile.resume_title || 'Unknown Title'}</h3>
+            <small>${profile.email || ''} | ${profile.phone || ''}</small>
+          </div>
+          <div class="candidate-body">
+            <p><strong>Experience:</strong> ${profile.years_of_experience || 0} years</p>
+            <p><strong>Skills:</strong> ${(profile.skills || []).slice(0, 6).join(', ')}${(profile.skills || []).length > 6 ? '...' : ''}</p>
+            <p><strong>Companies:</strong> ${(profile.companies || []).join(', ') || '-'}</p>
+            <p><strong>Notice Period:</strong> ${profile.notice_period || '<span class="missing-info">Missing</span>'}</p>
+            <p><strong>Interview availability/date:</strong> ${profile.availability || '<span class="missing-info">Missing</span>'}</p>
+
+            <div class="matched-job">
+              <strong>Matched Job (Top):</strong>
+              <a href="${matchedTopJob.job_url || '#'}" target="_blank" rel="noreferrer">${matchedTopJob.job_title || 'Untitled'}</a>
+            </div>
+
+            <div style="margin-top:10px;font-size:0.9rem;">
+              <strong>Top matched list:</strong>
+              <div>${jobListHtml || '<span class="missing-info">No jobs</span>'}</div>
+            </div>
+          </div>
+          <div class="actions">
+            ${missingInfo.length > 0
+              ? `<button>Get Missing Info (${missingInfo.slice(0,4).join(', ')}${missingInfo.length>4?'...':''})</button>`
+              : ''}
+            <button>Log Interaction</button>
+          </div>
+        `;
+
+        pipelineDiv.appendChild(card);
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', loadCandidates);
+  </script>
+</body>
+
+</html>
+

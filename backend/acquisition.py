@@ -74,6 +74,7 @@ def _build_search_params(
     location: Optional[str] = None,
     start: int = 0,
     group_id: str = "qualcomm.com",
+    pid: Optional[str] = None,
     sort_by: Optional[str] = None,
     filters: Optional[Dict[str, Union[str, Iterable[str]]]] = None,
 ) -> Dict[str, Any]:
@@ -97,6 +98,8 @@ def _build_search_params(
             params["location"] = location_str
 
 
+    if pid:
+        params["pid"] = pid
     if sort_by:
         params["sort_by"] = sort_by
     if locale:
@@ -123,10 +126,11 @@ def _fetch_qualcomm_jobs_api(
     location: Optional[str],
     start: int,
     group_id: str,
+    pid: Optional[str],
     sort_by: Optional[str],
     filters: Optional[Dict[str, Union[str, Iterable[str]]]],
 ) -> Dict[str, Any]:
-    params = _build_search_params(query, locale, location, start, group_id, sort_by, filters)
+    params = _build_search_params(query, locale, location, start, group_id, pid, sort_by, filters)
     try:
         response = requests.get(QUALCOMM_SEARCH_API, params=params, timeout=15)
         response.raise_for_status()
@@ -167,6 +171,7 @@ def fetch_qualcomm_jobs(
     client_lat: Optional[float] = None,
     client_lon: Optional[float] = None,
     start: int = 0,
+    pid: Optional[str] = None,
 
     group_id: str = "qualcomm.com",
     sort_by: Optional[str] = None,
@@ -187,7 +192,7 @@ def fetch_qualcomm_jobs(
 
     while True:
         try:
-            raw_data = _fetch_qualcomm_jobs_api(query, locale, location, current_start, group_id, sort_by, filters)
+            raw_data = _fetch_qualcomm_jobs_api(query, locale, location, current_start, group_id, pid, sort_by, filters)
         except Exception:
             if allow_html_fallback:
                 raw_data = _fetch_qualcomm_jobs_html_fallback()

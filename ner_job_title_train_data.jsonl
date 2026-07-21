@@ -1,0 +1,7 @@
+["Narendra Test\nSenior QA Automation Engineer\n6+ years experience in Qualcomm", {"entities": [[14, 43, "JOB_TITLE"]]}]
+["John Doe | Software Developer | New York, NY", {"entities": [[11, 29, "JOB_TITLE"]]}]
+["Jane Smith, PMP\nProject Manager with a background in agile methodologies.", {"entities": [[16, 31, "JOB_TITLE"]]}]
+["Summary: A highly skilled Data Scientist with expertise in Python and ML.", {"entities": [[26, 40, "JOB_TITLE"]]}]
+["Current Role: Lead DevOps Engineer at TechCorp", {"entities": [[14, 34, "JOB_TITLE"]]}]
+["Embedded Systems Engineer\nSpecializing in C++ and RTOS for IoT devices.", {"entities": [[0, 25, "JOB_TITLE"]]}]
+["Contact: jane.d@email.com | (555) 123-4567 | San Francisco\n\nPROFESSIONAL EXPERIENCE\n\nXYZ Corp.\nStaff Site Reliability Engineer\nJan 2020 - Present", {"entities": [[95, 126, "JOB_TITLE"]]}]

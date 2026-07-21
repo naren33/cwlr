@@ -1,614 +1,184 @@
-#!/usr/bin/env python3
+from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, HTTPServer
-import json
-import urllib.parse
-import sys
-import traceback
-import time
 import datetime
+import hashlib
+import json
+import os
+import time
+from typing import Any, Dict, List, Optional
 
-from acquisition import fetch_qualcomm_jobs
-from ats_scoring import score_resume_against_jobs
-from resume_extract import extract_text_from_resume_upload
-from storage_sqlite import create_batch, insert_qualcomm_jobs, get_all_jobs
-from ai_insights import generate_ai_insights
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from backend.acquisition import fetch_qualcomm_jobs
+from backend.ai_insights import generate_ai_insights
+from backend.ats_scoring import score_resume_against_jobs, build_ats_report
+from backend.resume_extract import extract_text_from_resume_upload
+from backend.semantic_matching import CandidateProfile, extract_full_candidate_profile
+from backend.storage_sqlite import (
+    add_or_update_candidate,
+    add_resume,
+    clear_all_jobs,
+    create_batch,
+    delete_resume,
+    get_all_jobs,
+    get_all_resumes,
+    get_cached_matches,
+    get_resume_text_by_id,
+    get_scheduler_candidates,
+    insert_matches,
+    insert_qualcomm_jobs,
+    update_resume_name,
+)
+
+app = FastAPI(title="Qualcomm Job Matcher")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+background_tasks_state: Dict[str, Dict[str, Any]] = {}
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+FRONTEND_DIR = os.path.join(ROOT_DIR, "frontend")
+if os.path.isdir(FRONTEND_DIR):
+    app.mount("/frontend", StaticFiles(directory=FRONTEND_DIR), name="frontend")
 
 
+def _parse_client_geo(client_geo: Optional[str]) -> tuple[Optional[float], Optional[float]]:
+    if not client_geo:
+        return None, None
 
-class Handler(BaseHTTPRequestHandler):
+    try:
+        parts = str(client_geo).split(",")
+        if len(parts) != 2:
+            return None, None
+        return float(parts[0].strip()), float(parts[1].strip())
+    except (ValueError, TypeError):
+        return None, None
 
-    def _set_cors_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
-    def _send_json(self, status_code, payload):
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+def _normalize_query(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text if text else None
 
-        self.send_response(status_code)
-        self._set_cors_headers()
 
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header(
-            "Cache-Control",
-            "no-cache, no-store, must-revalidate",
-        )
+@app.get("/health")
+def health() -> Dict[str, Any]:
+    return {
+        "status": "ok",
+        "service": "qualcomm-job-fetcher",
+        "timestamp": int(time.time()),
+    }
 
-        self.end_headers()
-        self.wfile.write(body)
 
-    def do_OPTIONS(self):
-        self.send_response(204)
-        self._set_cors_headers()
-        self.end_headers()
+@app.get("/batch_status")
+def batch_status(id: str = Query(...)) -> Dict[str, Any]:
+    task = background_tasks_state.get(id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Batch not found")
 
-    def _read_json_body(self):
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except (ValueError, TypeError):
-            length = 0
-        if length <= 0:
-            return {}
-        raw = self.rfile.read(length)
-        if not raw:
-            return {}
-        try:
-            return json.loads(raw.decode("utf-8"))
-        except Exception:
-            return {}
+    elapsed = round(time.time() - task["start_time"], 2)
+    return {
+        "batch_id": id,
+        "status": task["status"],
+        "error": task.get("error"),
+        "total_results": task.get("total_results", 0),
+        "response_time_seconds": task.get("elapsed", elapsed),
+    }
 
-    def do_POST(self):
-        parsed = urllib.parse.urlparse(self.path)
 
-        if parsed.path == "/ai_insights":
+@app.get("/jobs")
+def jobs() -> Dict[str, Any]:
+    return {"jobs": get_all_jobs(), "total_jobs": len(get_all_jobs())}
+
+
+@app.get("/scheduler")
+def scheduler(
+    ats_cutoff: float = Query(70.0, ge=0, le=100),
+    limit: int = Query(100, ge=1),
+) -> Dict[str, Any]:
+    candidates = get_scheduler_candidates(ats_cutoff=ats_cutoff, limit=limit)
+    by_candidate: Dict[int, Dict[str, Any]] = {}
+    for row in candidates:
+        cid = row["candidate_id"]
+        if cid not in by_candidate:
+            profile = row.get("profile_json")
             try:
-                payload = self._read_json_body()
-                resume_text = payload.get("resume_text")
-                job_id = payload.get("job_id")
+                profile_obj = json.loads(profile) if isinstance(profile, str) else (profile or {})
+            except Exception:
+                profile_obj = {}
+            by_candidate[cid] = {
+                "candidate_id": cid,
+                "profile_json": json.dumps(profile_obj, ensure_ascii=False),
+                "matched_jobs": [],
+            }
 
-                if not resume_text or not isinstance(resume_text, str):
-                    self._send_json(
-                        400,
-                        {
-                            "error": "Missing or invalid resume_text",
-                            "available_endpoints": [
-                                "/ai_insights",
-                                "/ats/match_resume",
-                            ],
-                        },
-                    )
-                    return
-
-                if not job_id:
-                    self._send_json(
-                        400,
-                        {
-                            "error": "Missing job_id",
-                            "hint": "Use job_id from a previous match (or send job_url).",
-                        },
-                    )
-                    return
-
-                jobs = get_all_jobs()
-                if not jobs:
-                    self._send_json(
-                        400,
-                        {
-                            "error": "No jobs found. Please fetch jobs first before running AI insights.",
-                        },
-                    )
-                    return
-
-                job = None
-                for j in jobs:
-                    if j.get("qualcomm_job_id") == job_id or j.get("ats_job_id") == job_id:
-                        job = j
-                        break
-                    if j.get("job_url") == job_id:
-                        job = j
-                        break
-                    if j.get("title") and str(j.get("title")) == str(job_id):
-                        job = j
-                        break
-
-                if job is None:
-                    self._send_json(
-                        404,
-                        {
-                            "error": "Job not found for job_id",
-                            "job_id": job_id,
-                        },
-                    )
-                    return
-
-                insights = generate_ai_insights(resume_text=resume_text, job=job)
-
-                self._send_json(200, {"insights": insights})
-                return
-
-            except Exception as e:
-                self._send_json(
-                    500,
-                    {
-                        "error": str(e),
-                        "type": type(e).__name__,
-                    },
-                )
-                return
-
-        if parsed.path == "/ats/match_resume":
-            # Minimal multipart/form-data parser using stdlib.
-            ctype = self.headers.get("Content-Type") or ""
-            if "multipart/form-data" not in ctype:
-                self._send_json(
-                    400,
-                    {
-                        "error": "Expected multipart/form-data",
-                        "content_type": ctype,
-                        "available_endpoints": [
-                            "/ats/match_resume",
-                            "/ai_insights",
-                        ],
-                    },
-                )
-                return
-
-            try:
-                import re
-
-                raw_len = int(self.headers.get("Content-Length") or 0)
-                raw_body = self.rfile.read(raw_len) if raw_len > 0 else b""
-
-                m = re.search(r"boundary=([^;]+)", ctype)
-                if not m:
-                    self._send_json(
-                        400,
-                        {
-                            "error": "Missing multipart boundary",
-                            "content_type": ctype,
-                        },
-                    )
-                    return
-
-                boundary = m.group(1)
-                if boundary.startswith('"') and boundary.endswith('"'):
-                    boundary = boundary[1:-1]
-
-                delimiter = ("--" + boundary).encode()
-                parts = raw_body.split(delimiter)
-
-                def _extract_header_and_content(part_bytes: bytes):
-                    part_bytes = part_bytes.strip(b"\r\n")
-                    if not part_bytes or part_bytes == b"--":
-                        return None, None
-                    header_blob, _, content = part_bytes.partition(b"\r\n\r\n")
-                    if not _:
-                        return None, None
-                    headers_text = header_blob.decode("utf-8", errors="ignore")
-                    return headers_text, content
-
-                filename = None
-                content_type = ""
-                file_bytes = b""
-
-                for p in parts:
-                    headers_text, content = _extract_header_and_content(p)
-                    if headers_text is None:
-                        continue
-
-                    if 'name="resume_file"' in headers_text:
-                        m_fn = re.search(r'filename="([^"]*)"', headers_text)
-                        if m_fn:
-                            filename = m_fn.group(1)
-
-                        m_ct = re.search(
-                            r"Content-Type:\s*([^\r\n]+)",
-                            headers_text,
-                            re.IGNORECASE,
-                        )
-                        if m_ct:
-                            content_type = m_ct.group(1).strip()
-
-                        file_bytes = content
-
-                if not filename and not file_bytes:
-                    self._send_json(
-                        400,
-                        {
-                            "error": "Missing resume_file upload",
-                            "hint": "Use form field name: resume_file",
-                        },
-                    )
-                    return
-
-                resume_text = extract_text_from_resume_upload(
-                    filename=filename,
-                    content_type=content_type,
-                    file_bytes=file_bytes,
-                )
-
-                jobs = get_all_jobs()
-                if not jobs:
-                    self._send_json(
-                        400,
-                        {
-                            "error": "No jobs found. Please fetch jobs first before running ATS matching.",
-                        },
-                    )
-                    return
-
-                matches = score_resume_against_jobs(
-                    resume_text=resume_text,
-                    jobs=jobs,
-                )
-
-                filtered = [
-                    m for m in matches
-                    if float(m.get("ats_score", 0)) >= 60
-                ]
-
-                self._send_json(
-                    200,
-                    {
-                        "matches": filtered,
-                        "total_jobs": len(jobs),
-                        "filtered_matches": len(filtered),
-                        "detected_resume_text_chars": len(resume_text),
-                    },
-                )
-                return
-
-            except Exception as e:
-                self._send_json(
-                    500,
-                    {
-                        "error": str(e),
-                        "type": type(e).__name__,
-                    },
-                )
-                return
-
-            # Minimal multipart/form-data parser using stdlib.
-            ctype = self.headers.get("Content-Type") or ""
-            if "multipart/form-data" not in ctype:
-                self._send_json(
-                    400,
-                    {
-                        "error": "Expected multipart/form-data",
-                        "content_type": ctype,
-                        "available_endpoints": ["/ats/match_resume"],
-                    },
-                )
-                return
-
-            try:
-                import re
-
-                raw_len = int(self.headers.get("Content-Length") or 0)
-                raw_body = self.rfile.read(raw_len) if raw_len > 0 else b""
-
-                m = re.search(r"boundary=([^;]+)", ctype)
-                if not m:
-                    self._send_json(
-                        400,
-                        {
-                            "error": "Missing multipart boundary",
-                            "content_type": ctype,
-                        },
-                    )
-                    return
-
-                boundary = m.group(1)
-                if boundary.startswith('"') and boundary.endswith('"'):
-                    boundary = boundary[1:-1]
-
-                delimiter = ("--" + boundary).encode()
-                parts = raw_body.split(delimiter)
-
-                def _extract_header_and_content(part_bytes: bytes):
-                    part_bytes = part_bytes.strip(b"\r\n")
-                    if not part_bytes or part_bytes == b"--":
-                        return None, None
-                    header_blob, _, content = part_bytes.partition(b"\r\n\r\n")
-                    if not _:
-                        return None, None
-                    headers_text = header_blob.decode("utf-8", errors="ignore")
-                    return headers_text, content
-
-                filename = None
-                content_type = ""
-                file_bytes = b""
-
-                for p in parts:
-                    headers_text, content = _extract_header_and_content(p)
-                    if headers_text is None:
-                        continue
-
-                    if 'name="resume_file"' in headers_text:
-                        m_fn = re.search(r'filename="([^"]*)"', headers_text)
-                        if m_fn:
-                            filename = m_fn.group(1)
-
-                        m_ct = re.search(
-                            r"Content-Type:\s*([^\r\n]+)",
-                            headers_text,
-                            re.IGNORECASE,
-                        )
-                        if m_ct:
-                            content_type = m_ct.group(1).strip()
-
-                        file_bytes = content
-
-                if not filename and not file_bytes:
-                    self._send_json(
-                        400,
-                        {
-                            "error": "Missing resume_file upload",
-                            "hint": "Use form field name: resume_file",
-                        },
-                    )
-                    return
-
-                resume_text = extract_text_from_resume_upload(
-                    filename=filename,
-                    content_type=content_type,
-                    file_bytes=file_bytes,
-                )
-
-                jobs = get_all_jobs()
-                if not jobs:
-                    self._send_json(
-                        400,
-                        {
-                            "error": "No jobs found. Please fetch jobs first before running ATS matching.",
-                        },
-                    )
-                    return
-
-                matches = score_resume_against_jobs(
-                    resume_text=resume_text,
-                    jobs=jobs,
-                )
-
-                # Phase 1 client expects pre-filtered values; do >=60 here too.
-                filtered = [
-                    m for m in matches
-                    if float(m.get("ats_score", 0)) >= 60
-                ]
-
-                # Add best-effort job_id so the client can call /ai_insights.
-                # SQLite job records include job_url; scoring results include apply_link.
-                for m in filtered:
-                    if not m.get("job_id"):
-                        if m.get("apply_link"):
-                            m["job_id"] = m.get("apply_link")
-                        elif m.get("job_url"):
-                            m["job_id"] = m.get("job_url")
-
-                self._send_json(
-
-                    200,
-                    {
-                        "matches": filtered,
-                        "total_jobs": len(jobs),
-                        "filtered_matches": len(filtered),
-                        "detected_resume_text_chars": len(resume_text),
-                    },
-                )
-
-                return
-
-            except Exception as e:
-                self._send_json(
-                    500,
-                    {
-                        "error": str(e),
-                        "type": type(e).__name__,
-                    },
-                )
-                return
-
-        if parsed.path == "/ai_insights":
-            try:
-                payload = self._read_json_body()
-                resume_text = payload.get("resume_text")
-                job_id = payload.get("job_id")
-
-                if not resume_text or not isinstance(resume_text, str):
-                    self._send_json(
-                        400,
-                        {
-                            "error": "Missing or invalid resume_text",
-                            "available_endpoints": ["/ai_insights", "/ats/match_resume"],
-                        },
-                    )
-                    return
-                if not job_id:
-                    self._send_json(
-                        400,
-                        {
-                            "error": "Missing job_id",
-                            "hint": "Use job_id from a previous match (or send job_url).",
-                        },
-                    )
-                    return
-
-                jobs = get_all_jobs()
-                if not jobs:
-                    self._send_json(
-                        400,
-                        {
-                            "error": "No jobs found. Please fetch jobs first before running AI insights.",
-                        },
-                    )
-                    return
-
-                job = None
-                for j in jobs:
-                    # j might be a sqlite3.Row or a plain dict.
-                    getv = (lambda k, d=None: j[k] if hasattr(j, "__getitem__") and k in j else d)
-                    # try dict-like first
-                    try:
-                        v_qual = j.get("qualcomm_job_id")
-                        v_ats = j.get("ats_job_id")
-                        v_url = j.get("job_url")
-                        v_title = j.get("title")
-                    except Exception:
-                        v_qual = getv("qualcomm_job_id")
-                        v_ats = getv("ats_job_id")
-                        v_url = getv("job_url")
-                        v_title = getv("title")
-
-                    if v_qual == job_id or v_ats == job_id:
-                        job = j
-                        break
-                    if v_url == job_id:
-                        job = j
-                        break
-                    if v_title is not None and str(v_title) == str(job_id):
-                        job = j
-                        break
-
-
-                if job is None:
-                    self._send_json(
-                        404,
-                        {
-                            "error": "Job not found for job_id",
-                            "job_id": job_id,
-                        },
-                    )
-                    return
-
-                insights = generate_ai_insights(resume_text=resume_text, job=job)
-
-                self._send_json(200, {"insights": insights})
-                return
-            except Exception as e:
-                self._send_json(
-                    500,
-                    {
-                        "error": str(e),
-                        "type": type(e).__name__,
-                    },
-                )
-                return
-
-        self._send_json(
-            404,
+        by_candidate[cid]["matched_jobs"].append(
             {
-                "error": "Endpoint not found",
-                "available_endpoints": ["/ats/match_resume", "/ai_insights"],
-            },
+                "ats_score": row.get("ats_score"),
+                "job_title": row.get("job_title"),
+                "job_url": row.get("job_url"),
+                "qualcomm_job_id": row.get("qualcomm_job_id"),
+            }
         )
 
-
-    def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
-
-        # -----------------------------
-        # Health endpoint
-        # -----------------------------
-        if parsed.path == "/health":
-            self._send_json(
-                200,
-                {
-                    "status": "ok",
-                    "service": "qualcomm-job-fetcher",
-                    "timestamp": int(time.time()),
-                },
-            )
-            return
-
-        # -----------------------------
-        # Qualcomm endpoint
-        # -----------------------------
-        if parsed.path != "/qualcomm":
-            self._send_json(
-                404,
-                {
-                    "error": "Endpoint not found",
-                    "available_endpoints": [
-                        "/qualcomm",
-                        "/health",
-                    ],
-                },
-            )
-            return
-
-        qs = urllib.parse.parse_qs(parsed.query)
-
-        def get(key, default=None):
-            return qs.get(key, [default])[0]
-
-        query = get("query")
-        if query is not None:
-            query_str = str(query).strip()
-            query = query_str if query_str else None
-
-        locale = get("locale")
-        location = get("location")
-
-        client_geo = get("client_geo")
-        client_lat = None
-        client_lon = None
-        if client_geo is not None:
-            try:
-                parts = str(client_geo).split(",")
-                if len(parts) == 2:
-                    client_lat = float(parts[0].strip())
-                    client_lon = float(parts[1].strip())
-            except (ValueError, TypeError):
-                client_lat = None
-                client_lon = None
-
-        # Make location optional.
-        if location is not None:
-            location_str = str(location).strip()
-            if location_str == "" or location_str.lower() == "all":
-                location = None
-
-        sort_by = get("sort_by")
-        sort_mode = get("sort_mode")
-
-        start_date = get("start_date")
-        end_date = get("end_date")
-
-        days_filter = get("days_filter")
-        try:
-            days_filter_int = int(days_filter) if days_filter is not None else None
-        except (ValueError, TypeError):
-            days_filter_int = None
-
-        if days_filter_int in (1, 3, 7, 30):
-            now = datetime.datetime.now(datetime.timezone.utc)
-            start_date = (now - datetime.timedelta(days=days_filter_int)).isoformat()
-            end_date = now.isoformat()
-
-        try:
-            start = int(get("start") or 0)
-        except (ValueError, TypeError):
-            start = 0
-
-        try:
-            max_results = (
-                int(get("max_results"))
-                if get("max_results")
-                else None
-            )
-        except (ValueError, TypeError):
-            max_results = None
-
-        allow_html_fallback = (
-            str(get("allow_html_fallback") or "")
-            .lower()
-            in ("1", "true", "yes")
+    candidates_out = []
+    for cand in by_candidate.values():
+        jobs_sorted = sorted(
+            cand["matched_jobs"], key=lambda j: float(j.get("ats_score") or 0), reverse=True
+        )
+        top = jobs_sorted[0] if jobs_sorted else {}
+        candidates_out.append(
+            {
+                "candidate_id": cand["candidate_id"],
+                "profile_json": cand["profile_json"],
+                "ats_score": top.get("ats_score") or 0,
+                "job_title": top.get("job_title"),
+                "job_url": top.get("job_url"),
+                "matched_jobs": jobs_sorted,
+            }
         )
 
-        request_start = time.time()
+    candidates_out.sort(key=lambda c: float(c.get("ats_score") or 0), reverse=True)
+    return {"candidates": candidates_out, "ats_cutoff": ats_cutoff, "returned": len(candidates_out)}
 
+
+@app.get("/qualcomm")
+def qualcomm(
+    background_tasks: BackgroundTasks,
+    query: Optional[str] = Query(None),
+    locale: Optional[str] = Query(None),
+    location: Optional[str] = Query(None),
+    client_geo: Optional[str] = Query(None),
+    pid: Optional[str] = Query(None),
+    sort_by: Optional[str] = Query(None),
+    sort_mode: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    days_filter: Optional[int] = Query(None),
+    start: int = Query(0),
+    max_results: Optional[int] = Query(None),
+    allow_html_fallback: bool = Query(False),
+    clear_data: bool = Query(True),
+) -> Dict[str, Any]:
+    query = _normalize_query(query)
+    locale = _normalize_query(locale)
+    location = _normalize_query(location)
+    client_lat, client_lon = _parse_client_geo(client_geo)
+
+    if clear_data:
+        clear_all_jobs()
+
+    def _run_fetch_in_background(batch_id: str) -> None:
+        task_start = time.time()
         try:
             result = fetch_qualcomm_jobs(
                 query=query,
@@ -617,126 +187,351 @@ class Handler(BaseHTTPRequestHandler):
                 client_lat=client_lat,
                 client_lon=client_lon,
                 start=start,
+                pid=pid,
                 sort_by=sort_by,
+                filters={"sort_mode": sort_mode} if sort_mode else None,
                 start_date=start_date,
                 end_date=end_date,
                 max_results=max_results,
                 allow_html_fallback=allow_html_fallback,
-                filters={"sort_mode": sort_mode} if sort_mode else None,
             )
+            if isinstance(result, dict) and result.get("results"):
+                insert_qualcomm_jobs(batch_id=batch_id, jobs=result.get("results") or [])
 
-            batch_id = None
-            persistence_error = None
-
-            try:
-                request_params = {
-                    "query": query,
-                    "locale": locale,
-                    "location": location,
-                    "client_geo": client_geo if client_geo is not None else None,
-                    "client_lat": client_lat,
-                    "client_lon": client_lon,
-                    "sort_by": sort_by,
-                    "sort_mode": sort_mode,
-                    "start_date": start_date,
-                    "end_date": end_date,
-                    "days_filter": days_filter_int,
-                    "start": start,
-                    "max_results": max_results,
-                    "allow_html_fallback": allow_html_fallback,
-                }
-
-                elapsed = round(time.time() - request_start, 2)
-
-                batch_id = create_batch(
-                    request_params=request_params,
-                    query=query,
-                    locale=locale,
-                    location=location,
-                    client_lat=client_lat,
-                    client_lon=client_lon,
-                    start_date=start_date,
-                    end_date=end_date,
-                    days_filter=days_filter_int,
-                    sort_by=sort_by,
-                    sort_mode=sort_mode,
-                    start=start,
-                    max_results=max_results,
-                    allow_html_fallback=allow_html_fallback,
-                    response_time_seconds=elapsed,
-                )
-
-                if isinstance(result, dict) and result.get("results"):
-                    insert_qualcomm_jobs(
-                        batch_id=batch_id,
-                        jobs=result.get("results") or [],
-                    )
-            except Exception as e:
-                persistence_error = f"{type(e).__name__}: {e}"
-                batch_id = None
-
-            elapsed = round(time.time() - request_start, 2)
-
-            if isinstance(result, dict):
-                result["response_time_seconds"] = elapsed
-                result["batch_id"] = batch_id
-                if persistence_error is not None:
-                    result["persistence_error"] = persistence_error
-
-            self._send_json(200, result)
-
-        except Exception as e:
-            elapsed = round(time.time() - request_start, 2)
-            traceback.print_exc()
-            self._send_json(
-                500,
+            elapsed = round(time.time() - task_start, 2)
+            background_tasks_state[batch_id].update(
                 {
-                    "error": str(e),
-                    "type": type(e).__name__,
-                    "response_time_seconds": elapsed,
-                },
+                    "status": "completed",
+                    "total_results": result.get("total_results", 0),
+                    "elapsed": elapsed,
+                }
+            )
+        except Exception as exc:
+            background_tasks_state[batch_id].update(
+                {
+                    "status": "failed",
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "elapsed": round(time.time() - task_start, 2),
+                }
             )
 
-    def log_message(self, format, *args):
-        sys.stdout.write(
-            "%s - - [%s] %s\n"
-            % (
-                self.address_string(),
-                self.log_date_time_string(),
-                format % args,
-            )
+    request_params = {
+        "query": query,
+        "locale": locale,
+        "location": location,
+        "client_geo": client_geo,
+        "client_lat": client_lat,
+        "client_lon": client_lon,
+        "pid": pid,
+        "sort_by": sort_by,
+        "sort_mode": sort_mode,
+        "start_date": start_date,
+        "end_date": end_date,
+        "days_filter": days_filter,
+        "start": start,
+        "max_results": max_results,
+        "allow_html_fallback": allow_html_fallback,
+    }
+
+    batch_id = create_batch(
+        request_params=request_params,
+        query=query,
+        locale=locale,
+        location=location,
+        client_lat=client_lat,
+        client_lon=client_lon,
+        start_date=start_date,
+        end_date=end_date,
+        days_filter=days_filter,
+        sort_by=sort_by,
+        sort_mode=sort_mode,
+        start=start,
+        max_results=max_results,
+        allow_html_fallback=allow_html_fallback,
+        response_time_seconds=None,
+    )
+
+    background_tasks_state[batch_id] = {"status": "running", "start_time": time.time()}
+    background_tasks.add_task(_run_fetch_in_background, batch_id)
+
+    return {
+        "message": "Job fetch started in the background.",
+        "status": "running",
+        "batch_id": batch_id,
+        "status_endpoint": f"/batch_status?id={batch_id}",
+    }
+
+
+@app.get("/resumes")
+def resumes() -> Dict[str, Any]:
+    return {"resumes": get_all_resumes()}
+
+
+@app.post("/resumes", status_code=201)
+async def upload_resume(
+    resume_name: str = Form("Untitled Resume"),
+    resume_file: UploadFile = File(...),
+) -> Dict[str, Any]:
+    file_bytes = await resume_file.read()
+    resume_text = extract_text_from_resume_upload(
+        filename=resume_file.filename,
+        content_type=resume_file.content_type,
+        file_bytes=file_bytes,
+    )
+    saved_resume = add_resume(resume_name=resume_name, resume_text=resume_text)
+    return {"message": "Resume saved successfully", "resume": saved_resume}
+
+
+@app.post("/ats/match_resume")
+async def match_resume(
+    resume_file: Optional[UploadFile] = File(None),
+    resume_id: Optional[int] = Form(None),
+) -> Dict[str, Any]:
+    resume_text = None
+    if resume_file is not None:
+        file_bytes = await resume_file.read()
+        resume_text = extract_text_from_resume_upload(
+            filename=resume_file.filename,
+            content_type=resume_file.content_type,
+            file_bytes=file_bytes,
         )
+    elif resume_id is not None:
+        resume_text = get_resume_text_by_id(resume_id)
+        if not resume_text:
+            raise HTTPException(status_code=400, detail=f"No resume found for ID: {resume_id}")
+    else:
+        raise HTTPException(status_code=400, detail="Missing resume_file or resume_id")
+
+    resume_hash = hashlib.sha256(resume_text.encode("utf-8")).hexdigest()
+    profile = extract_full_candidate_profile(resume_text)
+    candidate_id = add_or_update_candidate(resume_hash=resume_hash, profile=profile.__dict__ if hasattr(profile, '__dict__') else profile)
+
+    jobs = get_all_jobs()
+    if not jobs:
+        raise HTTPException(status_code=400, detail="No jobs found. Please fetch jobs first before running ATS matching.")
+
+    job_ids_to_score = [j["qualcomm_job_id"] for j in jobs if j.get("qualcomm_job_id")]
+    cached_matches = get_cached_matches(resume_hash=resume_hash, job_ids=job_ids_to_score)
+    jobs_to_process = [job for job in jobs if job.get("qualcomm_job_id") not in cached_matches]
+
+    newly_scored_matches: List[Dict[str, Any]] = []
+    if jobs_to_process:
+        newly_scored_matches = score_resume_against_jobs(resume_text=resume_text, jobs=jobs_to_process)
+        insert_matches(resume_hash=resume_hash, matches=newly_scored_matches, candidate_id=candidate_id)
+
+    all_matches = list(cached_matches.values()) + newly_scored_matches
+    filtered = [m for m in all_matches if float(m.get("ats_score", 0)) >= 40.0]
+    filtered.sort(key=lambda x: float(x.get("hybrid_ats_score", x.get("ats_score", 0)) or 0), reverse=True)
+
+    return {
+        "matches": filtered,
+        "total_jobs": len(jobs),
+        "filtered_matches": len(filtered),
+        "detected_resume_text_chars": len(resume_text),
+    }
 
 
-def run(port: int = 8000):
-    server_address = ("", port)
-    httpd = HTTPServer(server_address, Handler)
+class BulkScoreRequest(BaseModel):
+    resume_ids: Optional[List[int]] = None
+    job_id: Optional[str] = None
+    job_url: Optional[str] = None
+    manual_job_description: Optional[str] = None
+    resume_file_ids: Optional[List[int]] = None
+    resume_files: Optional[List[UploadFile]] = None
 
-    print("\n" + "=" * 60)
-    print("QUALCOMM JOB FETCHER SERVER")
-    print("=" * 60)
-    print(f"Server running : http://127.0.0.1:{port}")
-    print(f"Health Check   : http://127.0.0.1:{port}/health")
-    print(f"Jobs API       : http://127.0.0.1:{port}/qualcomm")
-    print("=" * 60)
 
+@app.post("/ats/bulk_match")
+async def bulk_match(
+    resume_ids: Optional[str] = Form(None),
+    job_id: Optional[str] = Form(None),
+    job_url: Optional[str] = Form(None),
+    manual_job_description: Optional[str] = Form(None),
+    resume_files: Optional[List[UploadFile]] = File(None),
+    resume_file_ids: Optional[str] = Form(None),
+) -> Dict[str, Any]:
+    resume_texts = []
+    if resume_files:
+        for file in resume_files:
+            file_bytes = await file.read()
+            resume_texts.append({"source": file.filename, "text": extract_text_from_resume_upload(filename=file.filename, content_type=file.content_type, file_bytes=file_bytes)})
+
+    if resume_file_ids:
+        for rid in resume_file_ids.split(","):
+            try:
+                resume_id = int(rid.strip())
+            except ValueError:
+                continue
+            resume_text = get_resume_text_by_id(resume_id)
+            if resume_text:
+                resume_texts.append({"source": f"resume_id:{resume_id}", "text": resume_text})
+
+    if resume_ids:
+        for rid in resume_ids.split(","):
+            try:
+                resume_id = int(rid.strip())
+            except ValueError:
+                continue
+            resume_text = get_resume_text_by_id(resume_id)
+            if resume_text:
+                resume_texts.append({"source": f"resume_id:{resume_id}", "text": resume_text})
+
+    if not resume_texts:
+        raise HTTPException(status_code=400, detail="No resumes provided for bulk scoring.")
+
+    jobs: List[Dict[str, Any]] = []
+    if manual_job_description:
+        jobs = [{
+            "title": job_id or job_url or "Manual Job Description",
+            "department": "Manual",
+            "location": "",
+            "job_url": job_url or "",
+            "raw": {"description": manual_job_description},
+        }]
+    else:
+        all_jobs = get_all_jobs()
+        if not all_jobs:
+            raise HTTPException(status_code=400, detail="No jobs found. Please fetch jobs first or provide a manual job description.")
+        if job_id or job_url:
+            selected = [j for j in all_jobs if str(j.get("qualcomm_job_id")) == str(job_id) or str(j.get("job_url")) == str(job_url) or str(j.get("title")) == str(job_id)]
+            if not selected:
+                raise HTTPException(status_code=404, detail="Job not found for the provided identifier.")
+            jobs = selected
+        else:
+            jobs = all_jobs
+
+    reports = []
+    for resume in resume_texts:
+        if not resume["text"]:
+            continue
+        score_results = score_resume_against_jobs(resume_text=resume["text"], jobs=jobs)
+        detailed = []
+        for job, result in zip(jobs, score_results):
+            detailed.append(build_ats_report(result, job))
+        reports.append({
+            "resume_source": resume["source"],
+            "scores": score_results,
+            "reports": detailed,
+        })
+
+    return {
+        "total_resumes": len(reports),
+        "total_jobs": len(jobs),
+        "results": reports,
+    }
+
+
+@app.post("/ats/improvement_summary")
+async def improvement_summary(
+    resume_file: Optional[UploadFile] = File(None),
+    resume_id: Optional[int] = Form(None),
+    job_id: Optional[str] = Form(None),
+    job_url: Optional[str] = Form(None),
+    manual_job_description: Optional[str] = Form(None),
+) -> Dict[str, Any]:
+    resume_text = None
+    if resume_file is not None:
+        file_bytes = await resume_file.read()
+        resume_text = extract_text_from_resume_upload(
+            filename=resume_file.filename,
+            content_type=resume_file.content_type,
+            file_bytes=file_bytes,
+        )
+    elif resume_id is not None:
+        resume_text = get_resume_text_by_id(resume_id)
+        if not resume_text:
+            raise HTTPException(status_code=400, detail=f"No resume found for ID: {resume_id}")
+    else:
+        raise HTTPException(status_code=400, detail="Missing resume_file or resume_id")
+
+    jobs: List[Dict[str, Any]] = []
+    if manual_job_description:
+        jobs = [{
+            "title": job_id or job_url or "Manual Job Description",
+            "department": "Manual",
+            "location": "",
+            "job_url": job_url or "",
+            "raw": {"description": manual_job_description},
+        }]
+    else:
+        all_jobs = get_all_jobs()
+        if not all_jobs:
+            raise HTTPException(status_code=400, detail="No jobs found. Please fetch jobs first or provide a manual job description.")
+        selected = [j for j in all_jobs if str(j.get("qualcomm_job_id")) == str(job_id) or str(j.get("job_url")) == str(job_url) or str(j.get("title")) == str(job_id)]
+        if not selected:
+            raise HTTPException(status_code=404, detail="Job not found for the provided identifier.")
+        jobs = selected
+
+    score_results = score_resume_against_jobs(resume_text=resume_text, jobs=jobs)
+    summaries = [build_ats_report(result, job) for job, result in zip(jobs, score_results)]
+
+    return {
+        "resume_source": resume_file.filename if resume_file is not None else f"resume_id:{resume_id}",
+        "summaries": summaries,
+        "total_jobs": len(jobs),
+    }
+
+
+@app.post("/ai_insights")
+def ai_insights(payload: Dict[str, Any]) -> Dict[str, Any]:
+    resume_text = payload.get("resume_text")
+    job_id = payload.get("job_id")
+    if not resume_text or not isinstance(resume_text, str):
+        raise HTTPException(status_code=400, detail="Missing or invalid resume_text")
+    if not job_id:
+        raise HTTPException(status_code=400, detail="Missing job_id")
+
+    jobs = get_all_jobs()
+    if not jobs:
+        raise HTTPException(status_code=400, detail="No jobs found. Please fetch jobs first before running AI insights.")
+
+    job = next(
+        (j for j in jobs if j.get("qualcomm_job_id") == job_id or j.get("ats_job_id") == job_id or j.get("job_url") == job_id or str(j.get("title")) == str(job_id)),
+        None,
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found for job_id")
+
+    insights = generate_ai_insights(resume_text=resume_text, job=job)
+    return {"insights": insights}
+
+
+@app.delete("/resumes/{resume_id}")
+def remove_resume(resume_id: int) -> Dict[str, Any]:
+    success = delete_resume(resume_id=resume_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Resume not found.")
+    return {"message": "Resume deleted successfully."}
+
+
+@app.put("/resumes/{resume_id}")
+def rename_resume(resume_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+    new_name = payload.get("resume_name")
+    if not new_name or not isinstance(new_name, str):
+        raise HTTPException(status_code=400, detail="Missing or invalid 'resume_name' in request body.")
+    success = update_resume_name(resume_id=resume_id, new_name=new_name)
+    if not success:
+        raise HTTPException(status_code=404, detail="Resume not found.")
+    return {"message": "Resume renamed successfully."}
+
+
+def run(port: int = 8000) -> None:
     try:
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        print("\nStopping server...")
-    finally:
-        httpd.server_close()
-        print("Server stopped.")
+        import uvicorn
+    except ImportError as exc:
+        raise RuntimeError(
+            "uvicorn is required to run the server. Install it with: pip install uvicorn"
+        ) from exc
+
+    uvicorn.run("backend.server:app", host="0.0.0.0", port=port, log_level="info")
 
 
 if __name__ == "__main__":
-    port = 8000
+    import sys
 
+    port = 8000
     if len(sys.argv) > 1:
         try:
             port = int(sys.argv[1])
-        except Exception:
+        except ValueError:
             pass
-
     run(port)
-

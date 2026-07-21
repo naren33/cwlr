@@ -4,6 +4,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 
+from backend.semantic_matching import semantic_match_score, extract_jd_skills
 _WORD_RE = re.compile(r"[a-zA-Z0-9_\-\+\.]+")
 
 
@@ -49,43 +50,18 @@ def generate_rule_based_insights(*, resume_text: str, job: Dict[str, Any], match
     resume_text = resume_text or ""
     job_text = _extract_job_text(job)
 
-    resume_tokens = set(_tokens(resume_text))
-    job_tokens = _tokens(job_text)
-
-    # Simple keyword intersection
-    overlap = [t for t in job_tokens if t in resume_tokens]
-
-    # Prefer ATS scoring info (if passed)
-    missing = []
-    matched = []
-    if matches:
-        matched = matches.get("matched_keywords") or []
-        missing = matches.get("missing_keywords") or []
-
-    if not matched and overlap:
-        # Derive matched skills from overlap
-        # Keep deterministic ordering by first appearance in job text
-        seen = set()
-        dedup = []
-        for t in overlap:
-            if t in seen:
-                continue
-            seen.add(t)
-            dedup.append(t)
-        matched = dedup[:8]
-
-    if not missing:
-        # Derive missing from resume-vs-job token coverage (heuristic)
-        # Limit noise by using unique job tokens.
-        uniq_job = []
-        seen = set()
-        for t in job_tokens:
-            if t in seen:
-                continue
-            seen.add(t)
-            uniq_job.append(t)
-
-        missing = [t for t in uniq_job if t not in resume_tokens][:10]
+    # Use semantic matching to get matched/missing keywords
+    # This is more robust than simple token intersection.
+    jd_keywords = extract_jd_skills(job_text, top_n=15)
+    semantic_results = semantic_match_score(
+        resume_text=resume_text,
+        job_text=job_text,
+        jd_keywords=jd_keywords,
+        top_k_keywords=10, # Get a good number of keywords for insights
+    )
+    
+    matched = semantic_results.matched
+    missing = semantic_results.missing
 
     def _top_missing_sentence():
         if not missing:
@@ -124,4 +100,3 @@ def generate_ai_insights(*, resume_text: str, job: Dict[str, Any], matches: Opti
     """
 
     return generate_rule_based_insights(resume_text=resume_text, job=job, matches=matches)
-

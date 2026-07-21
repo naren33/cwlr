@@ -1,0 +1,12 @@
+# Core dependencies
+requests>=2.31.0
+sentence-transformers>=2.2.0
+
+# Resume parsing
+pymupdf>=1.23.0
+
+# NER and NLP
+spacy>=3.0.0
+
+# Optional: for HTML fallback
+beautifulsoup4>=4.12.0
