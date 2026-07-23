@@ -321,7 +321,21 @@ def score_resume_against_jobs(*, resume_text: str, jobs: Iterable[dict]) -> List
         elif jd_title_clean in res_title_clean or res_title_clean in jd_title_clean:
             exact_title_score = 80.0
         else:
-            exact_title_score = 0.0
+            # If the extracted title appears verbose, use the first phrase for title matching.
+            resume_title_short = res_title_clean
+            if len(res_title_clean) > 40:
+                resume_title_short = re.split(r"\bwith\b| - |\||/|\\n", res_title_clean)[0].strip()
+
+            if resume_title_short and (jd_title_clean in resume_title_short or resume_title_short in jd_title_clean):
+                exact_title_score = 80.0
+            else:
+                jd_tokens = set(re.findall(r"[a-zA-Z0-9_\-\+\.]+", jd_title_clean))
+                res_tokens = set(re.findall(r"[a-zA-Z0-9_\-\+\.]+", resume_title_short))
+                overlap = jd_tokens.intersection(res_tokens)
+                if len(overlap) >= 2 and len(jd_tokens) >= 3:
+                    exact_title_score = 40.0
+                else:
+                    exact_title_score = 0.0
 
         # B. Semantic Title Match (30%)
         semantic_title_score = 0.0
@@ -334,6 +348,12 @@ def score_resume_against_jobs(*, resume_text: str, jobs: Iterable[dict]) -> List
                 semantic_title_score = max(0.0, sim * 100.0)
             except Exception:
                 pass
+
+        if semantic_title_score < 80.0:
+            raw_jd_tokens = set(re.findall(r"[a-zA-Z0-9_\-\+\.]+", jd_title.lower()))
+            raw_resume_tokens = set(re.findall(r"[a-zA-Z0-9_\-\+\.]+", resume_title.lower()))
+            if len(raw_jd_tokens.intersection(raw_resume_tokens)) >= 2:
+                semantic_title_score = max(semantic_title_score, 80.0)
 
         # C. Domain Similarity (20%)
         has_domain_overlap = any(d in resume_domains for d in jd_domains)
@@ -515,7 +535,7 @@ def _implied_years_for_title(title: str) -> int:
 
 
 def _recommend_role_aliases(job_title: str) -> list[str]:
-    from backend.semantic_matching import _ROLE_ALIASES
+    from backend.semantic_matching import _ROLE_ALIASES, normalize_title_with_aliases
 
     if not job_title:
         return []

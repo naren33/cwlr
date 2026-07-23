@@ -7,7 +7,7 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -68,6 +68,255 @@ def _normalize_query(value: Optional[str]) -> Optional[str]:
         return None
     text = str(value).strip()
     return text if text else None
+
+
+def _parse_comma_separated_values(value: Optional[str]) -> List[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        values = [item.strip() for item in value.split(",")]
+    elif isinstance(value, list):
+        values = [str(item).strip() for item in value]
+    else:
+        values = [str(value).strip()]
+    return [item for item in values if item]
+
+
+def _select_jobs(
+    all_jobs: List[Dict[str, Any]],
+    job_ids: Optional[List[str]] = None,
+    job_urls: Optional[List[str]] = None,
+    job_titles: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    job_ids = job_ids or []
+    job_urls = job_urls or []
+    job_titles = job_titles or []
+    if not (job_ids or job_urls or job_titles):
+        return all_jobs
+
+    selected: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _match(identifier: str, job: Dict[str, Any]) -> bool:
+        return any(
+            str(job.get(key, "")) == identifier
+            for key in ("qualcomm_job_id", "ats_job_id", "job_url", "title", "department")
+        )
+
+    for job in all_jobs:
+        for identifier in job_ids + job_urls + job_titles:
+            if _match(identifier, job):
+                key = str(job.get("qualcomm_job_id") or job.get("ats_job_id") or job.get("job_url") or job.get("title") or identifier)
+                if key not in seen:
+                    selected.append(job)
+                    seen.add(key)
+                break
+
+    return selected
+
+
+async def _build_bulk_match_payload(
+    resume_id: Optional[int],
+    resume_ids: Optional[str],
+    resume_file_ids: Optional[str],
+    resume_files: Optional[List[UploadFile]],
+    job_id: Optional[str],
+    job_ids: Optional[str],
+    job_url: Optional[str],
+    job_urls: Optional[str],
+    job_title: Optional[str],
+    job_titles: Optional[str],
+    manual_job_description: Optional[str],
+) -> Dict[str, Any]:
+    resume_texts: List[Dict[str, str]] = []
+    if resume_files:
+        for file in resume_files:
+            file_bytes = await file.read()
+            resume_texts.append(
+                {
+                    "source": file.filename,
+                    "text": extract_text_from_resume_upload(
+                        filename=file.filename,
+                        content_type=file.content_type,
+                        file_bytes=file_bytes,
+                    ),
+                }
+            )
+
+    if resume_file_ids:
+        for rid in _parse_comma_separated_values(resume_file_ids):
+            try:
+                resume_id_value = int(rid)
+            except ValueError:
+                continue
+            resume_text = get_resume_text_by_id(resume_id_value)
+            if resume_text:
+                resume_texts.append({"source": f"resume_id:{resume_id_value}", "text": resume_text})
+
+    if resume_ids or resume_id is not None:
+        resume_ids_list = _parse_comma_separated_values(resume_ids or str(resume_id))
+        for rid in resume_ids_list:
+            try:
+                resume_id_value = int(rid)
+            except ValueError:
+                continue
+            resume_text = get_resume_text_by_id(resume_id_value)
+            if resume_text:
+                resume_texts.append({"source": f"resume_id:{resume_id_value}", "text": resume_text})
+
+    if not resume_texts:
+        raise HTTPException(status_code=400, detail="No resumes provided for bulk scoring.")
+
+    selected_job_ids = _parse_comma_separated_values(job_ids or job_id)
+    selected_job_urls = _parse_comma_separated_values(job_urls or job_url)
+    selected_job_titles = _parse_comma_separated_values(job_titles or job_title)
+
+    jobs: List[Dict[str, Any]] = []
+    if manual_job_description:
+        jobs = [{
+            "title": job_title or job_id or job_url or "Manual Job Description",
+            "department": "Manual",
+            "location": "",
+            "job_url": job_url or "",
+            "raw": {"description": manual_job_description},
+        }]
+    else:
+        all_jobs = get_all_jobs()
+        if not all_jobs:
+            raise HTTPException(status_code=400, detail="No jobs found. Please fetch jobs first or provide a manual job description.")
+
+        jobs = _select_jobs(
+            all_jobs,
+            job_ids=selected_job_ids,
+            job_urls=selected_job_urls,
+            job_titles=selected_job_titles,
+        )
+
+        if (selected_job_ids or selected_job_urls or selected_job_titles) and not jobs:
+            raise HTTPException(status_code=404, detail="No jobs found for the provided identifier(s).")
+
+        if not jobs:
+            jobs = all_jobs
+
+    reports: List[Dict[str, Any]] = []
+    summary: List[Dict[str, Any]] = []
+    for resume in resume_texts:
+        if not resume["text"]:
+            continue
+        score_results = score_resume_against_jobs(resume_text=resume["text"], jobs=jobs)
+        detailed = [build_ats_report(result, job) for job, result in zip(jobs, score_results)]
+
+        reports.append({
+            "resume_source": resume["source"],
+            "scores": score_results,
+            "reports": detailed,
+        })
+
+        if score_results:
+            top = score_results[0]
+            summary.append(
+                {
+                    "resume_source": resume["source"],
+                    "top_job_title": top.get("job_title"),
+                    "top_ats_score": top.get("ats_score"),
+                    "top_job_url": top.get("apply_link") or top.get("job_url"),
+                }
+            )
+
+    return {
+        "total_resumes": len(reports),
+        "total_jobs": len(jobs),
+        "results": reports,
+        "summary": summary,
+    }
+
+
+def _format_csv_value(value: Any) -> str:
+    text = "" if value is None else str(value)
+    return text.replace("\n", " ").replace("\r", " ").replace(",", ";")
+
+
+def _build_csv_from_bulk_output(bulk_output: Dict[str, Any]) -> str:
+    headers = [
+        "resume_source",
+        "job_title",
+        "ats_score",
+        "skill_match",
+        "experience_match",
+        "summary",
+        "why_matched",
+        "why_not_perfect",
+        "improvement_suggestions",
+    ]
+
+    rows: List[List[str]] = []
+    for report in bulk_output.get("results", []):
+        for detail in report.get("reports", []):
+            rows.append([
+                _format_csv_value(report.get("resume_source")),
+                _format_csv_value(detail.get("job_title")),
+                _format_csv_value(detail.get("ats_score")),
+                _format_csv_value(detail.get("skill_coverage_score")),
+                _format_csv_value(detail.get("experience_match_score")),
+                _format_csv_value(detail.get("matched_job")),
+                _format_csv_value(" | ".join(detail.get("why_matched", []))),
+                _format_csv_value(" | ".join(detail.get("why_not_perfect", []))),
+                _format_csv_value(" | ".join(detail.get("improvement_suggestions", []))),
+            ])
+
+    output_lines = [",".join(headers)]
+    for row in rows:
+        output_lines.append(",".join(row))
+    return "\n".join(output_lines)
+
+
+@app.get("/ats/candidates")
+def ats_candidates(
+    ats_cutoff: float = Query(40.0, ge=0, le=100),
+    limit: int = Query(100, ge=1),
+) -> Dict[str, Any]:
+    candidates = get_scheduler_candidates(ats_cutoff=ats_cutoff, limit=limit)
+    return {
+        "candidates": candidates,
+        "ats_cutoff": ats_cutoff,
+        "returned": len(candidates),
+    }
+
+
+@app.post("/ats/bulk_export")
+async def bulk_export(
+    resume_id: Optional[int] = Form(None),
+    resume_ids: Optional[str] = Form(None),
+    resume_file_ids: Optional[str] = Form(None),
+    resume_files: Optional[List[UploadFile]] = File(None),
+    job_id: Optional[str] = Form(None),
+    job_ids: Optional[str] = Form(None),
+    job_url: Optional[str] = Form(None),
+    job_urls: Optional[str] = Form(None),
+    job_title: Optional[str] = Form(None),
+    job_titles: Optional[str] = Form(None),
+    manual_job_description: Optional[str] = Form(None),
+    format: Optional[str] = Query("json"),
+) -> Response:
+    bulk_output = await _build_bulk_match_payload(
+        resume_id=resume_id,
+        resume_ids=resume_ids,
+        resume_file_ids=resume_file_ids,
+        resume_files=resume_files,
+        job_id=job_id,
+        job_ids=job_ids,
+        job_url=job_url,
+        job_urls=job_urls,
+        job_title=job_title,
+        job_titles=job_titles,
+        manual_job_description=manual_job_description,
+    )
+
+    if format and format.lower() == "csv":
+        csv_text = _build_csv_from_bulk_output(bulk_output)
+        return Response(content=csv_text, media_type="text/csv")
+
+    return JSONResponse(content=bulk_output)
 
 
 @app.get("/health")
@@ -342,82 +591,31 @@ class BulkScoreRequest(BaseModel):
 
 @app.post("/ats/bulk_match")
 async def bulk_match(
+    resume_id: Optional[int] = Form(None),
     resume_ids: Optional[str] = Form(None),
-    job_id: Optional[str] = Form(None),
-    job_url: Optional[str] = Form(None),
-    manual_job_description: Optional[str] = Form(None),
-    resume_files: Optional[List[UploadFile]] = File(None),
     resume_file_ids: Optional[str] = Form(None),
+    resume_files: Optional[List[UploadFile]] = File(None),
+    job_id: Optional[str] = Form(None),
+    job_ids: Optional[str] = Form(None),
+    job_url: Optional[str] = Form(None),
+    job_urls: Optional[str] = Form(None),
+    job_title: Optional[str] = Form(None),
+    job_titles: Optional[str] = Form(None),
+    manual_job_description: Optional[str] = Form(None),
 ) -> Dict[str, Any]:
-    resume_texts = []
-    if resume_files:
-        for file in resume_files:
-            file_bytes = await file.read()
-            resume_texts.append({"source": file.filename, "text": extract_text_from_resume_upload(filename=file.filename, content_type=file.content_type, file_bytes=file_bytes)})
-
-    if resume_file_ids:
-        for rid in resume_file_ids.split(","):
-            try:
-                resume_id = int(rid.strip())
-            except ValueError:
-                continue
-            resume_text = get_resume_text_by_id(resume_id)
-            if resume_text:
-                resume_texts.append({"source": f"resume_id:{resume_id}", "text": resume_text})
-
-    if resume_ids:
-        for rid in resume_ids.split(","):
-            try:
-                resume_id = int(rid.strip())
-            except ValueError:
-                continue
-            resume_text = get_resume_text_by_id(resume_id)
-            if resume_text:
-                resume_texts.append({"source": f"resume_id:{resume_id}", "text": resume_text})
-
-    if not resume_texts:
-        raise HTTPException(status_code=400, detail="No resumes provided for bulk scoring.")
-
-    jobs: List[Dict[str, Any]] = []
-    if manual_job_description:
-        jobs = [{
-            "title": job_id or job_url or "Manual Job Description",
-            "department": "Manual",
-            "location": "",
-            "job_url": job_url or "",
-            "raw": {"description": manual_job_description},
-        }]
-    else:
-        all_jobs = get_all_jobs()
-        if not all_jobs:
-            raise HTTPException(status_code=400, detail="No jobs found. Please fetch jobs first or provide a manual job description.")
-        if job_id or job_url:
-            selected = [j for j in all_jobs if str(j.get("qualcomm_job_id")) == str(job_id) or str(j.get("job_url")) == str(job_url) or str(j.get("title")) == str(job_id)]
-            if not selected:
-                raise HTTPException(status_code=404, detail="Job not found for the provided identifier.")
-            jobs = selected
-        else:
-            jobs = all_jobs
-
-    reports = []
-    for resume in resume_texts:
-        if not resume["text"]:
-            continue
-        score_results = score_resume_against_jobs(resume_text=resume["text"], jobs=jobs)
-        detailed = []
-        for job, result in zip(jobs, score_results):
-            detailed.append(build_ats_report(result, job))
-        reports.append({
-            "resume_source": resume["source"],
-            "scores": score_results,
-            "reports": detailed,
-        })
-
-    return {
-        "total_resumes": len(reports),
-        "total_jobs": len(jobs),
-        "results": reports,
-    }
+    return await _build_bulk_match_payload(
+        resume_id=resume_id,
+        resume_ids=resume_ids,
+        resume_file_ids=resume_file_ids,
+        resume_files=resume_files,
+        job_id=job_id,
+        job_ids=job_ids,
+        job_url=job_url,
+        job_urls=job_urls,
+        job_title=job_title,
+        job_titles=job_titles,
+        manual_job_description=manual_job_description,
+    )
 
 
 @app.post("/ats/improvement_summary")

@@ -366,7 +366,6 @@
 
         <div style="padding: 16px 16px 0;">
           <div class="grid2">
-            <div></div>
             <div>
               <label for="resumeFile">Upload Resume (PDF/TXT)</label>
               <input
@@ -385,7 +384,64 @@
                 "
               />
             </div>
+            <div>
+              <label for="resumeFiles">Upload Multiple Resumes</label>
+              <input
+                id="resumeFiles"
+                type="file"
+                accept=".pdf,.txt"
+                multiple
+                style="
+                  width: 100%;
+                  box-sizing: border-box;
+                  background: rgba(255, 255, 255, 0.06);
+                  border: 1px solid rgba(255, 255, 255, 0.14);
+                  border-radius: 10px;
+                  padding: 10px 12px;
+                  color: var(--text);
+                  outline: none;
+                "
+              />
+            </div>
           </div>
+
+          <div style="margin-top:12px; display:grid; gap:12px;">
+            <div>
+              <label for="savedResumeList">Saved Resumes</label>
+              <div
+                id="savedResumeList"
+                style="max-height: 180px; overflow:auto; padding:10px; border:1px solid rgba(255,255,255,0.14); border-radius:10px; background: rgba(255,255,255,0.04);"
+              >
+                Loading saved resumes...
+              </div>
+              <div class="muted" style="margin-top: 8px; font-size: 12px;">
+                Select saved resumes below, or upload a new resume file.
+              </div>
+              <input id="resumeIds" type="hidden" />
+            </div>
+            <div>
+              <label for="jobIds">Target Job IDs / URLs / Titles</label>
+              <input id="jobIds" type="text" placeholder="job-1, job-2, Senior QA Automation Engineer" />
+            </div>
+            <div>
+              <label for="manualJD">Manual Job Description (optional)</label>
+              <textarea id="manualJD" rows="4" placeholder="Paste a custom job description here"></textarea>
+            </div>
+          </div>
+
+          <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap; align-items:end;">
+            <div style="flex: 1; min-width: 220px;">
+              <button id="bulkMatchBtn" type="button" class="primary">Bulk Match</button>
+            </div>
+            <div style="flex: 0; display:flex; gap:8px; flex-wrap:wrap;">
+              <button id="bulkExportJsonBtn" type="button">Export JSON</button>
+              <button id="bulkExportCsvBtn" type="button">Export CSV</button>
+            </div>
+          </div>
+
+          <div id="bulkStatus" class="status" style="margin-top:12px;">Ready for bulk matching.</div>
+          <div id="bulkSummary" style="padding: 12px 0; color: var(--muted); font-size: 13px;"></div>
+          <div id="bulkResults" style="padding: 12px 0;"></div>
 
           <div style="margin-top:12px; display:flex; gap:12px; flex-wrap:wrap; align-items:end;">
             <div style="flex: 1; min-width: 220px;">
@@ -424,6 +480,17 @@
       const daysFilterEl = $("days_filter");
       const allowHtmlFallbackHidden = $("allow_html_fallback");
       const resumeFileEl = $("resumeFile");
+      const resumeFilesEl = $("resumeFiles");
+      const savedResumeListEl = $("savedResumeList");
+      const resumeIdsEl = $("resumeIds");
+      const jobIdsEl = $("jobIds");
+      const manualJDEl = $("manualJD");
+      const bulkStatusEl = $("bulkStatus");
+      const bulkSummaryEl = $("bulkSummary");
+      const bulkResultsEl = $("bulkResults");
+      const bulkMatchBtn = $("bulkMatchBtn");
+      const bulkExportJsonBtn = $("bulkExportJsonBtn");
+      const bulkExportCsvBtn = $("bulkExportCsvBtn");
       const fallbackYes = $("fallbackYes");
       const fallbackNo = $("fallbackNo");
 
@@ -463,6 +530,56 @@
         setFallback(true);
         fallbackYes.addEventListener("click", () => setFallback(true));
         fallbackNo.addEventListener("click", () => setFallback(false));
+      }
+
+      function _syncSavedResumeIdsFromList() {
+        if (!savedResumeListEl) return;
+        const selectedIds = Array.from(savedResumeListEl.querySelectorAll('input[type="checkbox"]:checked'))
+          .map((checkbox) => checkbox.value)
+          .filter(Boolean);
+        if (resumeIdsEl) {
+          resumeIdsEl.value = selectedIds.join(",");
+        }
+      }
+
+      async function loadSavedResumes() {
+        if (!savedResumeListEl) return;
+        try {
+          const resp = await fetch("http://127.0.0.1:8000/resumes");
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}`);
+          }
+          const data = await resp.json();
+          const resumes = Array.isArray(data?.resumes) ? data.resumes : [];
+
+          if (!resumes.length) {
+            savedResumeListEl.innerHTML = '<div class="muted">No saved resumes yet. Upload a resume file instead.</div>';
+            return;
+          }
+
+          savedResumeListEl.innerHTML = resumes
+            .map((resume) => {
+              const created = resume.created_at ? new Date(resume.created_at).toLocaleString() : "Unknown time";
+              return `
+                <label style="display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid rgba(255,255,255,0.08);">
+                  <input type="checkbox" value="${escapeHtml(String(resume.resume_id))}" />
+                  <span>
+                    <strong>${escapeHtml(resume.resume_name || `Resume ${resume.resume_id}`)}</strong><br />
+                    <span class="muted" style="font-size:12px;">ID: ${escapeHtml(String(resume.resume_id))} · ${escapeHtml(created)}</span>
+                  </span>
+                </label>
+              `;
+            })
+            .join("");
+
+          savedResumeListEl.querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
+            checkbox.addEventListener("change", _syncSavedResumeIdsFromList);
+          });
+
+          _syncSavedResumeIdsFromList();
+        } catch (e) {
+          savedResumeListEl.innerHTML = `<div class="muted">Unable to load saved resumes: ${escapeHtml(e.message)}</div>`;
+        }
       }
 
       function escapeHtml(s) {
@@ -630,6 +747,137 @@
         ];
 
         alert(messageLines.join("\n"));
+      }
+
+      function _renderBulkSummary(summary) {
+        if (!bulkSummaryEl) return;
+        if (!summary || summary.length === 0) {
+          bulkSummaryEl.textContent = "No bulk match summary available yet.";
+          return;
+        }
+        bulkSummaryEl.innerHTML = `Matched ${summary.length} resumes. Best scores: ${summary
+          .map((item) => `${escapeHtml(item.resume_source)} → ${escapeHtml(item.top_job_title || "-")} (${escapeHtml(String(item.top_ats_score || 0))}%)`)
+          .join("<br>")}`;
+      }
+
+      function _renderBulkResults(results) {
+        if (!bulkResultsEl) return;
+        if (!results || results.length === 0) {
+          bulkResultsEl.innerHTML = '<p style="color: var(--muted);">No bulk match results found.</p>';
+          return;
+        }
+
+        const html = results
+          .map((report) => {
+            const rows = (report.reports || []).map((detail) => {
+              return `<tr>
+                <td>${escapeHtml(report.resume_source)}</td>
+                <td>${escapeHtml(detail.job_title || "-")}</td>
+                <td>${escapeHtml(String(detail.ats_score ?? 0))}</td>
+                <td>${escapeHtml(String(detail.skill_coverage_score ?? 0))}</td>
+                <td>${escapeHtml(String(detail.experience_match_score ?? 0))}</td>
+                <td>${escapeHtml(detail.matched_job || detail.summary || "-")}</td>
+              </tr>`;
+            });
+            return rows.join("");
+          })
+          .join("");
+
+        bulkResultsEl.innerHTML = `
+          <table style="width:100%; border-collapse: collapse;">
+            <thead>
+              <tr style="text-align:left; border-bottom: 1px solid rgba(255,255,255,0.12);">
+                <th>Resume</th>
+                <th>Job</th>
+                <th>ATS</th>
+                <th>Skills</th>
+                <th>Experience</th>
+                <th>Summary</th>
+              </tr>
+            </thead>
+            <tbody>${html}</tbody>
+          </table>
+        `;
+      }
+
+      function _buildBulkFormData(exportFormat) {
+        const form = new FormData();
+        if (resumeFilesEl && resumeFilesEl.files.length) {
+          for (const file of resumeFilesEl.files) {
+            form.append("resume_files", file);
+          }
+        }
+        if (resumeFileEl && resumeFileEl.files.length) {
+          form.append("resume_files", resumeFileEl.files[0]);
+        }
+        if (resumeIdsEl && resumeIdsEl.value.trim()) {
+          form.append("resume_ids", resumeIdsEl.value.trim());
+        }
+        if (jobIdsEl && jobIdsEl.value.trim()) {
+          form.append("job_ids", jobIdsEl.value.trim());
+        }
+        if (manualJDEl && manualJDEl.value.trim()) {
+          form.append("manual_job_description", manualJDEl.value.trim());
+        }
+        if (exportFormat) {
+          form.append("format", exportFormat);
+        }
+        return form;
+      }
+
+      async function _sendBulkMatchRequest(endpoint, form, isExport = false) {
+        const resp = await fetch(endpoint, {
+          method: "POST",
+          body: form,
+        });
+
+        if (!resp.ok) {
+          const txt = await resp.text();
+          throw new Error(txt || `HTTP ${resp.status}`);
+        }
+
+        if (isExport) {
+          const blob = await resp.blob();
+          const url = URL.createObjectURL(blob);
+          const anchor = document.createElement("a");
+          anchor.href = url;
+          anchor.download = endpoint.includes("format=csv") ? "bulk_export.csv" : "bulk_export.json";
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+          URL.revokeObjectURL(url);
+          return null;
+        }
+
+        return await resp.json();
+      }
+
+      async function runBulkMatch() {
+        if (!bulkStatusEl) return;
+        bulkStatusEl.textContent = "Running bulk match…";
+
+        const form = _buildBulkFormData();
+        try {
+          const data = await _sendBulkMatchRequest("http://127.0.0.1:8000/ats/bulk_match", form);
+          _renderBulkResults(data.results || []);
+          _renderBulkSummary(data.summary || []);
+          bulkStatusEl.textContent = `Bulk match complete: ${data.total_resumes || 0} resumes, ${data.total_jobs || 0} jobs.`;
+        } catch (e) {
+          bulkStatusEl.textContent = `Bulk match failed: ${e.message}`;
+        }
+      }
+
+      async function exportBulk(format) {
+        if (!bulkStatusEl) return;
+        bulkStatusEl.textContent = `Exporting bulk results as ${format}…`;
+        const form = _buildBulkFormData(format === "csv" ? "csv" : "json");
+        const endpoint = `http://127.0.0.1:8000/ats/bulk_export?format=${encodeURIComponent(format)}`;
+        try {
+          await _sendBulkMatchRequest(endpoint, form, true);
+          bulkStatusEl.textContent = `Export ${format.toUpperCase()} complete.`;
+        } catch (e) {
+          bulkStatusEl.textContent = `Export failed: ${e.message}`;
+        }
       }
 
       async function fetchJobs() {
@@ -804,6 +1052,10 @@
         fetchBtn.addEventListener("click", fetchJobs);
         $("scoreBtn").addEventListener("click", scoreAndFilter);
         $("improveSummaryBtn").addEventListener("click", getImprovementSummary);
+        loadSavedResumes();
+        if (bulkMatchBtn) bulkMatchBtn.addEventListener("click", runBulkMatch);
+        if (bulkExportJsonBtn) bulkExportJsonBtn.addEventListener("click", () => exportBulk("json"));
+        if (bulkExportCsvBtn) bulkExportCsvBtn.addEventListener("click", () => exportBulk("csv"));
 
         clearBtn.addEventListener("click", () => {
           q.value = "";
@@ -812,7 +1064,18 @@
           localeEl.value = "en-US";
           startDateEl.value = "";
           endDateEl.value = "";
+          if (resumeIdsEl) resumeIdsEl.value = "";
+          if (savedResumeListEl) {
+            savedResumeListEl.querySelectorAll('input[type="checkbox"]').forEach((box) => {
+              box.checked = false;
+            });
+          }
+          if (jobIdsEl) jobIdsEl.value = "";
+          if (manualJDEl) manualJDEl.value = "";
           setStatus("Cleared.");
+          if (bulkStatusEl) bulkStatusEl.textContent = "Ready for bulk matching.";
+          if (bulkSummaryEl) bulkSummaryEl.textContent = "";
+          if (bulkResultsEl) bulkResultsEl.innerHTML = "";
           renderRows([]);
           setBadges(0, 0);
         });

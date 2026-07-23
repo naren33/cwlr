@@ -129,3 +129,41 @@ def test_match_resume_with_uploaded_file(monkeypatch):
     assert response.status_code == 200
     assert response.json()["filtered_matches"] == 1
     assert response.json()["matches"][0]["ats_score"] == 50
+
+
+def test_bulk_match_and_export_endpoints(monkeypatch):
+    monkeypatch.setattr(server, "extract_text_from_resume_upload", lambda filename, content_type, file_bytes: "bulk resume text")
+    monkeypatch.setattr(server, "get_resume_text_by_id", lambda resume_id: "stored resume text")
+    monkeypatch.setattr(server, "get_all_jobs", lambda: [
+        {"qualcomm_job_id": "job-1", "ats_job_id": "ats-1", "title": "Test Job", "job_url": "https://example.com/job-1", "raw": {"description": "Test description."}},
+    ])
+    monkeypatch.setattr(server, "score_resume_against_jobs", lambda resume_text, jobs: [
+        {"job_title": "Test Job", "ats_score": 60.0, "hybrid_ats_score": 60.0, "skill_coverage_score": 80.0, "experience_match_score": 85.0, "summary": "Good match.", "matched_job": "Good match.", "why_matched": ["Good match."], "why_not_perfect": ["Needs improvement."], "improvement_suggestions": ["Add more details."], "matched_skills": [], "semantic_matches": [], "missing_skills": []}
+    ])
+
+    response = client.post(
+        "/ats/bulk_match",
+        data={"resume_ids": "1", "job_ids": "job-1"},
+    )
+    assert response.status_code == 200
+    assert response.json()["total_resumes"] == 1
+    assert response.json()["summary"][0]["top_job_title"] == "Test Job"
+
+    response = client.post(
+        "/ats/bulk_export?format=csv",
+        data={"resume_ids": "1", "job_ids": "job-1"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/csv; charset=utf-8" or response.headers["content-type"] == "text/csv"
+    assert "resume_source" in response.text
+
+
+def test_ats_candidates_endpoint(monkeypatch):
+    monkeypatch.setattr(server, "get_scheduler_candidates", lambda ats_cutoff, limit: [
+        {"candidate_id": 1, "profile_json": "{}", "ats_score": 90.0, "job_title": "Test Job", "job_url": "https://example.com/job-1", "qualcomm_job_id": "job-1"},
+    ])
+
+    response = client.get("/ats/candidates?ats_cutoff=40&limit=10")
+    assert response.status_code == 200
+    assert response.json()["returned"] == 1
+    assert response.json()["candidates"][0]["ats_score"] == 90.0
